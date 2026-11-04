@@ -115,6 +115,8 @@ class StateTransitionResolutionEngine(ResolutionEngine):
             raise PermissionError(
                 "engine output violates the installed transition contract"
             )
+        if outcome.status == "unresolved":
+            return None
         if outcome.status != "changed":
             return ResolutionDecision(
                 False,

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from typing import Protocol
+from .attribute_expansion import AttributeRequest, read_property
 from cognitive_world.core.physical import (
     PhysicalStateSet,
     PhysicalTransitionRule,
@@ -56,7 +57,7 @@ class PhysicsOutcome:
 
     def __post_init__(self):
         if (
-            self.status not in ("changed", "rejected", "unsupported")
+            self.status not in ("changed", "rejected", "unsupported", "unresolved")
             or (self.status == "changed") != (type(self.delta) is CandidateStateDelta)
             or self.status != "changed"
             and self.delta is not None
@@ -103,17 +104,21 @@ class BooleanTransitionEngine:
                 return PhysicsOutcome("rejected", None, ("relation",))
         for condition in rule.conditions:
             state = states.get(condition.entity_id)
-            value = None if state is None else state.get(condition.property_name)
-            if value is None:
-                return PhysicsOutcome("unsupported", None, ())
+            read = read_property(state, AttributeRequest(condition.entity_id, condition.property_name))
+            if read.status == "unresolved":
+                return PhysicsOutcome("unresolved", None, ())
+            value = read.value
             if (
                 type(value.value) is not type(condition.value)
                 or value.value != condition.value
             ):
                 return PhysicsOutcome("rejected", None, ("condition",))
         state = states.get(rule.receiver_id)
-        value = None if state is None else state.get(rule.property_name)
-        if value is None or value.definition.value_type != "boolean":
+        read = read_property(state, AttributeRequest(rule.receiver_id, rule.property_name))
+        if read.status == "unresolved":
+            return PhysicsOutcome("unresolved", None, ())
+        value = read.value
+        if value.definition.value_type != "boolean":
             return PhysicsOutcome("unsupported", None, ())
         if value.value is not rule.expected:
             return PhysicsOutcome("rejected", None, ("prior_state",))

@@ -5,6 +5,7 @@ one authored metric axis in an explicitly shared observation domain, not 3D/FOV.
 """
 from cognitive_world.core.object_appearance import ObjectAppearance
 from cognitive_world.core.observation_range import ObservationZone, ObservationRangePolicy
+from .fidelity import visual_fidelity
 
 
 def capture(world, target, observer_id=None):
@@ -72,7 +73,7 @@ def select_precision(conditions, target, observer, requested):
         if observer[1] != values.get("location"):
             return None
         detail = values.get("holder") == observer[0]
-    return "detail" if requested == "detail" and detail and values.get("detail_visible") is True else "shape"
+    return visual_fidelity(requested, detail_authorized=detail and values.get("detail_visible") is True)
 
 
 def allows_object_fact(event, evidence, observer_id, fact):
