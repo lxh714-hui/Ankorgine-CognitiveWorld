@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
+from contextlib import contextmanager
 from inspect import Parameter, signature
 from typing import Callable, Protocol, TYPE_CHECKING
 
-from cognitive_world.runtime.context import RuntimeContext
+from cognitive_world.runtime.context import RuntimeContext, _PlayerSessionAdmission
 from cognitive_world.runtime.scheduler import EventScheduler, ScheduledEvent
 from cognitive_world.runtime.snapshot import RuntimeSnapshot
 from cognitive_world.safety.governance import SafetyReadiness
@@ -74,6 +75,7 @@ class SimulationRuntime:
     """Coordinate the runtime context without executing simulation rules."""
 
     context: RuntimeContext
+    session_admission: InitVar[object | None] = field(default=None, kw_only=True)
     write_fence: RuntimeWriteFence = field(default_factory=RuntimeWriteFence, kw_only=True)
     scheduler: EventScheduler | None = None
     event_processor: _EventDispatcher | None = None
@@ -108,8 +110,52 @@ class SimulationRuntime:
     last_cross_agent_goal_projection_failure_type: str | None = field(
         default=None, init=False
     )
+    _session_authority: tuple = field(default=(), init=False, repr=False)
+    _session_invalidation_pending: bool = field(default=False, init=False, repr=False)
+    _session_initialization: str = field(default="new", init=False, repr=False)
+    _session_fence: object = field(default=None, init=False, repr=False)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, session_admission=None) -> None:
+        """Initialize once, publishing qualification only after construction succeeds."""
+        with self.write_fence._lock:
+            if self._session_initialization != "new":
+                raise PermissionError("Runtime Session authority initialization is one-shot")
+            self._session_initialization = "initializing"
+            construction_context, construction_fence = self.context, self.write_fence
+            self._session_fence = construction_fence
+            binding = self.context.player_session
+            self._session_authority = (binding, False, frozenset())
+            try:
+                admitted = None
+                if binding is not None and session_admission is None:
+                    raise PermissionError("PlayerSession requires trusted Runtime admission")
+                if session_admission is not None:
+                    if type(session_admission) is not _PlayerSessionAdmission:
+                        raise PermissionError("canonical Session admission required")
+                    admitted = session_admission._consume(self)
+                self.write_fence.bind_session_runtime(self)
+                self._initialize_runtime()
+                if admitted is not None:
+                    actor = construction_context.agent_registry.get(
+                        binding.controlled_agent_id or binding.observer_agent_id)
+                    if (self.context is not construction_context or self.write_fence is not construction_fence
+                            or self.context.agent_registry is not admitted[3]
+                            or self.context.player_session is not binding or actor is None
+                            or actor.character_id != admitted[1]):
+                        raise PermissionError("Session identity changed during initialization")
+                    if (construction_fence.restore_generation != admitted[2]
+                            or construction_fence.recovery_required or construction_fence.retired):
+                        raise PermissionError("Session construction lifecycle changed")
+                if self._session_initialization != "initializing":
+                    raise PermissionError("Session invalidated during Runtime initialization")
+            except BaseException:
+                self._session_initialization = "failed"
+                raise
+            if self._session_initialization == "initializing":
+                self._session_authority = (binding, admitted is not None, frozenset())
+                self._session_initialization = "complete"
+
+    def _initialize_runtime(self) -> None:
         """Resolve compatibility injection into the shared runtime context."""
         if self.memory_revision_lineage is None:
             history = self.context.event_history
@@ -407,6 +453,55 @@ class SimulationRuntime:
         if callable(seal):
             seal()
         self.running = True
+
+    def session_authority_snapshot(self):
+        """Return an immutable S1 view, independent of generation/frozen state."""
+        with self.write_fence._lock:
+            binding, valid, suspended = self._session_authority
+            return binding, valid, suspended, self._session_invalidation_pending
+
+    def invalidate_player_session(self, *, reason):
+        """Return pending/effective; application entry points are wired in S2."""
+        if reason not in {"leave_world", "application_close"}:
+            raise ValueError("unsupported formal Session invalidation reason")
+        with self.write_fence._lock:
+            if self._session_initialization == "initializing":
+                self._session_initialization = "failed"
+                self._session_invalidation_pending = True
+            if not self._session_authority[1] and not self._session_invalidation_pending:
+                return "effective"
+            self._session_invalidation_pending = True
+            if self.write_fence._commit_depth:
+                return "pending"
+            try:
+                self._finalize_session_invalidation()
+            except BaseException:
+                self.write_fence.mark_recovery_required()
+                raise
+            return "effective"
+
+    def _finalize_session_invalidation(self):
+        """Fence-held, Runtime-local publication; no callbacks or other locks."""
+        if not self._session_invalidation_pending:
+            return
+        binding, _, suspended = self._session_authority
+        actor = None if binding is None else binding.controlled_agent_id
+        self._session_authority = (binding, False,
+            suspended if actor is None else suspended | {actor})
+        self._session_invalidation_pending = False
+
+    @contextmanager
+    def player_session_commit_scope(self, binding, actor_id):
+        """S1 qualification boundary; existing consumers are migrated later."""
+        with self.write_fence.commit_scope():
+            canonical, valid, suspended = self._session_authority
+            if (not valid or self._session_invalidation_pending or not isinstance(actor_id, str)
+                    or self.write_fence is not self._session_fence
+                    or self.write_fence._session_runtime is not self
+                    or not actor_id or binding is not canonical or actor_id != canonical.controlled_agent_id
+                    or actor_id in suspended or self.write_fence.recovery_required):
+                raise PermissionError("PlayerSession execution eligibility is invalid")
+            yield
 
     def stop(self) -> None:
         """Mark the runtime as stopped without changing simulation state."""

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from threading import Lock
 
 from cognitive_world.agent.registry import AgentRegistry
 from cognitive_world.core.world_state import WorldState
@@ -50,6 +51,64 @@ class PlayerSessionBinding:
             raise ValueError("roleplay mode requires a controlled_agent_id")
         if self.mode is PlayerMode.OBSERVER and not self.observer_agent_id:
             raise ValueError("observer mode requires an observer_agent_id")
+
+
+# Installation seal only; no Session validity state is kept outside Runtime.
+_SESSION_ADMISSION_INSTALLATION = object()
+
+
+class _PlayerSessionAdmission:
+    """Non-transferable construction admission from trusted app composition.
+
+    This is an in-process capability, not isolation from hostile Python code.
+    """
+
+    def __init__(self, runtime, context, fence, *, installation):
+        if installation is not _SESSION_ADMISSION_INSTALLATION:
+            raise PermissionError("trusted Session admission installation required")
+        self._installation = installation
+        self._runtime, self._context, self._fence = runtime, context, fence
+        self._binding = context.player_session
+        self._registry = context.agent_registry
+        self._generation = fence.restore_generation
+        self._used = False
+        self._lock = Lock()
+
+    def __copy__(self):
+        raise PermissionError("Session admission cannot be copied")
+
+    def __deepcopy__(self, memo):
+        raise PermissionError("Session admission cannot be copied")
+
+    def __reduce_ex__(self, protocol):
+        raise PermissionError("Session admission cannot be serialized")
+
+    def _consume(self, runtime):
+        # Called under the target Fence. No callbacks or other Fence locks.
+        # Failure burns the admission too; construction cannot retry it.
+        if getattr(self, '_installation', None) is not _SESSION_ADMISSION_INSTALLATION:
+            raise PermissionError("Session admission was not issued by trusted composition")
+        with self._lock:
+            if self._used:
+                raise PermissionError("Session admission already consumed")
+            self._used = True
+            if (runtime is not self._runtime or runtime.context is not self._context
+                    or runtime.write_fence is not self._fence
+                    or runtime.context.player_session is not self._binding
+                    or runtime.context.agent_registry is not self._registry
+                    or runtime.write_fence.restore_generation != self._generation
+                    or runtime.write_fence.recovery_required or runtime.write_fence.retired):
+                raise PermissionError("Session admission does not match Runtime construction")
+            binding = self._binding
+            registry = runtime.context.agent_registry
+            if type(binding) is not PlayerSessionBinding or registry is None:
+                raise PermissionError("Session admission requires canonical Actor identity")
+            actor_id = (binding.controlled_agent_id if binding.mode is PlayerMode.ROLEPLAY
+                        else binding.observer_agent_id if binding.mode is PlayerMode.OBSERVER else None)
+            actor = registry.get(actor_id) if actor_id else None
+            if actor is None or not actor.character_id:
+                raise PermissionError("Session admission Actor is not registered")
+            return binding, actor.character_id, self._generation, registry
 
 
 @dataclass(init=False)

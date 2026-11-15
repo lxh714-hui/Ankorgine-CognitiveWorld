@@ -1,5 +1,27 @@
 # CognitiveWorld Architecture
 
+## C-Extensible V1 — internal failure aggregation
+
+`runtime.failure_aggregate` provides frozen `FailureEntry` associations (caller
+diagnostic role, original exception, captured traceback or None) and ordered
+N-member aggregates. Ordinary `FailureAggregate` is an Exception;
+`ControlFlowFailureAggregate` is a BaseException outside Exception. Direct
+members determine the category. Entries and member views are tuples; duplicates
+and nested aggregate identities are preserved without flattening. Empty input
+is rejected and the construction helper returns an original single exception.
+
+RuntimeWriteFence captures each traceback at its actual failure handler and
+marks recovery required before propagating ordered operation/invalidation
+entries using `raise ... from None`. Single failures retain bare-raise behavior.
+Captured associations do not freeze exception internals or frame locals and can
+retain resource graphs; no frames or exception chains are proactively cleared.
+This representation grants no resource or cleanup authority and is independent
+of D5 lifecycle evidence retention/release. It does not implement native PEP 654
+type identity, except-star, subgroup/split/derive, pickle or tree formatting.
+Python 3.10+ uses the same project types without dependencies or global hooks.
+Diagnostics expose a minimal count summary, never automatic player disclosure.
+
+
 Phase 5 Foundation v0 freezes only existing typed-property reads, existing authorized visual fidelity selection, and validated/deferred A/B/C structure request data; see [the domain contract](DATA_CONTRACTS.md#phase-5-foundation--read-only-property-projection-and-deferred-structure-demand). MIU/MAU, Resolution and formal Event submission remain authoritative. Simulation, Perception and Cognition precision are independent; visual and auditory fidelity do not define physical simulation precision. Minimal expansion A remains the default; cluster B requires explicit host authorization and is not implemented here. Temporary results are not facts; neither structure demand nor fidelity grants observation, movement or action permission. Full simulation/cognitive LOD, auditory attenuation, caches, narrative/LLM attribute generation, host acceptance, persistent independent attribute provenance and Timeline-aware expansion remain deferred. The auditory protocol is only an extension point, not an implemented axis.
 
 Task 02E closes relationship preflight by checking both the declared effect and the actual specialized update target under the same exact domain validation. PREPARING rejection precedes application; scope and WorldState final enforcement remain independent checks, and uncertain application failures retain recovery-required. See the [bounded failure contract](DATA_CONTRACTS.md#relationship-pre-application-rejection--task-02e).
@@ -2739,3 +2761,7 @@ Resolution 候选绑定原 Attempt、配置和实际读取的状态来源；Even
 
 
 Contact: ankorgine@outlook.com
+
+## Runtime-local Session Authority
+
+Trusted desktop composition creates a fresh, exact-Runtime admission for each PlayerSession. Runtime publishes qualification only after one-shot initialization; a binding alone is descriptive, not transferable authority. Session invalidation is monotonic and suspends the controlled Actor independently of generation. Pending invalidation is finalized at the outermost commit/snapshot boundary before the Fence is released. This foundation does not claim that all Player/NPC/Factory consumers have been migrated, or implement Gateway close/leave integration.

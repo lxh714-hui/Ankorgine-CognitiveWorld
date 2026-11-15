@@ -51,6 +51,34 @@ from cognitive_world.content.runtime import ScenarioRuntimeState
 from .world_packages import WorldPackage
 
 
+def _assemble_player_runtime(context, *, player_id, actor_id, **dependencies):
+    """Trusted composition after package/roster validation of the player role.
+
+    Input bindings never prove fresh qualification. Identity is created here;
+    Runtime alone consumes admission and publishes its validity state.
+    """
+    from cognitive_world.runtime.context import (
+        _PlayerSessionAdmission, _SESSION_ADMISSION_INSTALLATION,
+    )
+    if context.player_session is not None:
+        raise PermissionError("new Session assembly cannot reuse an input binding")
+    registry = context.agent_registry
+    actor = registry.get(actor_id) if registry is not None else None
+    if actor is None or not actor.character_id:
+        raise PermissionError("trusted player role requires a registered Actor/Character")
+    context.player_session = PlayerSessionBinding(
+        f"player-session:{uuid4().hex}", player_id, PlayerMode.ROLEPLAY, actor_id,
+    )
+    if "write_fence" not in dependencies:
+        dependencies["write_fence"] = RuntimeWriteFence()
+    fence = dependencies["write_fence"]
+    runtime = object.__new__(SimulationRuntime)
+    admission = _PlayerSessionAdmission(runtime, context, fence,
+                                        installation=_SESSION_ADMISSION_INSTALLATION)
+    SimulationRuntime.__init__(runtime, context, session_admission=admission, **dependencies)
+    return runtime
+
+
 @dataclass
 class NewWorldSession:
     """Host-private authorities; never serialize this object to a client."""
@@ -124,14 +152,11 @@ class _DesktopColdAssembler:
             registry.register(RuntimeAgent(entry.agent_id, entry.character_id,
                                            goal_ids=list(link.goal_ids)))
         safety = UniversalSafetyGovernance()
-        binding = PlayerSessionBinding(
-            f"player-session:{uuid4().hex}", "local-player", PlayerMode.ROLEPLAY, player_id,
-        )
         context = RuntimeContext(
             inputs.clock, inputs.world_state, inputs.event_history,
             event_scheduler=EventScheduler(), agent_scheduler=AgentScheduler(),
             agent_registry=registry, observation_store=observations,
-            player_session=binding, safety_governance=safety,
+            safety_governance=safety,
         )
         processor = EventProcessor(
             event_history=inputs.event_history, world_state=inputs.world_state,
@@ -160,8 +185,8 @@ class _DesktopColdAssembler:
             action_resolution_flow=flow, safety_governance=safety,
             write_fence=inputs.write_fence,
         )
-        return SimulationRuntime(
-            context, write_fence=inputs.write_fence,
+        return _assemble_player_runtime(
+            context, player_id="local-player", actor_id=player_id, write_fence=inputs.write_fence,
             event_processor=processor, agent_action_loop=loop,
             cognition_context_provider=cognition_context_for,
             agent_decision=AgentDecision(),
@@ -261,13 +286,10 @@ def start_new_world(
         (key for key, _, _ in scenario.characters), instance.characters,
     ))
     player_id = player_key_to_instance[package.player_character_key].agent_id
-    session = PlayerSessionBinding(
-        f"player-session:{uuid4().hex}", "local-player", PlayerMode.ROLEPLAY, player_id,
-    )
     context = RuntimeContext(
         clock, world, history, event_scheduler=EventScheduler(),
         agent_scheduler=AgentScheduler(), agent_registry=agents,
-        observation_store=observations, player_session=session,
+        observation_store=observations,
         safety_governance=safety,
     )
     processor = EventProcessor(
@@ -293,8 +315,9 @@ def start_new_world(
         agent_turn=AgentTurn(write_fence=fence), action_resolution_flow=resolution,
         write_fence=fence,
     )
-    runtime = SimulationRuntime(
-        context, write_fence=fence, event_processor=processor,
+    runtime = _assemble_player_runtime(
+        context, player_id="local-player", actor_id=player_id,
+        write_fence=fence, event_processor=processor,
         agent_action_loop=action_loop,
         cognition_context_provider=lambda agent: by_owner[agent.agent_id],
         agent_decision=AgentDecision(),

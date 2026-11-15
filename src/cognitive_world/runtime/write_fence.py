@@ -11,6 +11,7 @@ from typing import Iterator
 from uuid import uuid4
 from weakref import WeakValueDictionary
 from weakref import ReferenceType, ref
+from cognitive_world.runtime.failure_aggregate import FailureEntry, aggregate_failures
 
 
 _RESTORE_COORDINATOR_AUTHORITY = object()
@@ -61,6 +62,32 @@ class RuntimeWriteFence:
         self._lock = RLock()
         self._commit_thread: int | None = None
         self._commit_depth = 0
+        self._session_runtime = None
+
+    def bind_session_runtime(self, runtime) -> None:
+        """Bind one Runtime owner; the fence holds no Session validity copy."""
+        with self._lock:
+            if self._session_runtime is not None and self._session_runtime is not runtime:
+                raise PermissionError("fence already belongs to another Session Runtime")
+            self._session_runtime = runtime
+
+    def _leave_protected_scope(self, original_error, original_traceback) -> None:
+        self._commit_depth -= 1
+        if self._commit_depth == 0:
+            self._commit_thread = None
+            runtime = self._session_runtime
+            if runtime is not None:
+                try:
+                    runtime._finalize_session_invalidation()
+                except BaseException as error:
+                    invalidation_traceback = error.__traceback__
+                    self.mark_recovery_required()
+                    if original_error is not None:
+                        raise aggregate_failures((
+                            FailureEntry("operation", original_error, original_traceback),
+                            FailureEntry("session_invalidation", error, invalidation_traceback),
+                        )) from None
+                    raise
 
     def _bind_event_history_verifier(
         self, *, history: object, codec: object, trust: object,
@@ -187,12 +214,16 @@ class RuntimeWriteFence:
                 raise RuntimeError("runtime commit lock ownership is inconsistent")
             self._commit_thread = thread_id
             self._commit_depth += 1
+            original_error = None
+            original_traceback = None
             try:
                 yield permit
+            except BaseException as error:
+                original_error = error
+                original_traceback = error.__traceback__
+                raise
             finally:
-                self._commit_depth -= 1
-                if self._commit_depth == 0:
-                    self._commit_thread = None
+                self._leave_protected_scope(original_error, original_traceback)
 
     def require_current_permit(self, permit: RuntimeWritePermit) -> None:
         """Check an operation capability without acquiring write authority."""
@@ -276,12 +307,16 @@ class RuntimeWriteFence:
                 raise RuntimeError("runtime critical-section ownership is inconsistent")
             self._commit_thread = thread_id
             self._commit_depth += 1
+            original_error = None
+            original_traceback = None
             try:
                 yield permit
+            except BaseException as error:
+                original_error = error
+                original_traceback = error.__traceback__
+                raise
             finally:
-                self._commit_depth -= 1
-                if self._commit_depth == 0:
-                    self._commit_thread = None
+                self._leave_protected_scope(original_error, original_traceback)
 
     def freeze_and_advance(self) -> int:
         """Invalidate all outstanding permits and refuse new operations."""
