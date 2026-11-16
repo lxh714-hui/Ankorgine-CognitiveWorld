@@ -3,7 +3,7 @@
 > **Status: approved Phase 3B/3C excerpts migrated; excluded scope remains pending.**
 > This is staged documentation migration, not new implementation or test evidence. Only explicitly marked source ranges have been copied.
 
-The original [ARCHITECTURE.md](../ARCHITECTURE.md) remains byte-identical. Existing data, meta-contract and specialized definitions retain their frozen owners. Historical, held, reference-only and old-entry material is not implicitly migrated; source-stage descriptions remain qualified.
+The byte-identical preservation statement applies to the original documentation-migration operation, not to subsequent architectural amendments. Under the [L0 authority rules](../COGNITIVEWORLD_META_ARCHITECTURE.md), the [L1 blueprint](../COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) owns global module organization and interface indexing; [ARCHITECTURE.md](../ARCHITECTURE.md) retains L2 Runtime authority, and this document retains its declared L4 domain scope. Historical excerpts keep their source-stage qualifications; references within quoted source text to shared architecture authority identify the original source within its current scope. Existing data, meta-contract and specialized definitions retain their frozen owners.
 
 ## Purpose
 

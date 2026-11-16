@@ -1,12 +1,14 @@
 # CognitiveWorld 系统架构总纲
 
+[元架构](COGNITIVEWORLD_META_ARCHITECTURE.md) 规定架构治理与文档权威体系。[全局蓝图](COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) 是模块组织、职责、依赖及接口索引的首要权威；本总纲提供解释性结构视图，具体数据、权限与恢复语义保留在原权威契约中。
+
 CognitiveWorld（CW）是以自然语言交互的持久认知多智能体世界模拟系统。系统允许玩家与自主角色提出开放式意图，但世界中究竟发生了什么，由受约束的裁定、正式事件和规范状态共同确定。它的连续性来自稳定身份、可核验的因果历史、角色各自的认知，以及与时间线绑定的恢复边界；叙事文字和模型建议均不自行生成事实。
 
 本文是系统结构视图，不替代 [ARCHITECTURE.md](ARCHITECTURE.md)、[DATA_CONTRACTS.md](DATA_CONTRACTS.md)、[ENGINEERING_RULES.md](ENGINEERING_RULES.md)、[MEMORY_DESIGN.md](MEMORY_DESIGN.md)、[SOCIAL_CAUSAL_DESIGN.md](SOCIAL_CAUSAL_DESIGN.md) 和 [AI_BOUNDARY.md](AI_BOUNDARY.md) 的详细规范。[REPOSITORY_STATUS.md](REPOSITORY_STATUS.md) 与 [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) 仅用于辨明设计与实现的边界，不决定本文的组织顺序。下文分别标明已有的窄路径、已批准但未完整实现的设计，以及尚待确认的方向；存在契约或接口不等于全域能力已经完成。
 
 ## 核心原则与架构边界
 
-[Core Doctrine](COGNITIVEWORLD_CORE_DOCTRINE.md) 是本总纲的概念基础，规定未来实现必须保持的不变量；本总纲继续解释子系统结构，具体权限、数据与恢复能力仍以各详细契约为准。原则要求不等于当前能力已实现，也不批准新的结果观察规则、消费证明或持久化 schema。
+[Core Doctrine](COGNITIVEWORLD_CORE_DOCTRINE.md) 是本总纲的概念基础，规定未来实现必须保持的不变量；本总纲解释蓝图中的子系统协作，不独立制定全局模块结构或接口规范，具体权限、数据与恢复能力仍以各详细契约为准。原则要求不等于当前能力已实现，也不批准新的结果观察规则、消费证明或持久化 schema。
 
 | 核心原则 | 在本总纲中的职责映射与边界 |
 |---|---|

@@ -2,6 +2,8 @@
 
 ## Authority and status
 
+This document owns L3 Shared Meta Contracts under the [L0 governance rules](COGNITIVEWORLD_META_ARCHITECTURE.md). The [L1 blueprint](COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) indexes these contracts without redefining physical, causal, governance, admission, evidence or authorization semantics. Its global organization authority does not supersede this scope. The L0 admission term below names an admission boundary, independently of the documentation authority categories.
+
 **Approved normative design; universal runtime conformance is not implemented or verified.** This is the single authoritative location for the shared semantic boundaries of replaceable physical, causal and governance modules. It complements the [Core Doctrine](COGNITIVEWORLD_CORE_DOCTRINE.md), [architecture](ARCHITECTURE.md), [detailed data contracts](DATA_CONTRACTS.md) and [engineering rules](ENGINEERING_RULES.md); it does not replace module-specific specifications or silently supersede frozen historical contracts. A conflict requires explicit contract review before implementation.
 
 “MUST”, “MUST NOT” and “required” below express approved requirements, not claims about current code. The [implementation-status matrix](#implementation-status-matrix) separately identifies source-inspected mechanisms, gaps and proposed acceptance. No API, schema, registry, persistence format or module lifecycle is frozen by this document. No new runtime mechanism is implemented by publishing it.
@@ -166,3 +168,108 @@ Existing [take regressions](../tests/test_item_take.py) are narrower evidence, n
 These are approved development and acceptance priorities, not implementation authorization for death, containers, search, general learning, a plugin lifecycle or a universal coordinator. Preserve independent cognitive, perceptual and physical-computation LOD axes and existing Lazy World Expansion acceptance/recovery boundaries. Missing evidence remains unknown, not a fabricated physical result. Module details remain in the linked specifications; update this status matrix only with exact repository evidence and recorded acceptance execution.
 
 Contact: ankorgine@outlook.com
+
+<a id="commit-knowledge-and-recovery-semantics"></a>
+## Shared commit knowledge and recovery semantics
+
+**Normative semantic boundary; no new runtime mechanism or persistence guarantee.** This section owns the shared meanings used by Graph, Structure Admission and MNU. [Runtime/checkpoint behavior](ARCHITECTURE.md#runtime-and-checkpoint-commit-boundaries) owns the existing execution/capture path and its limits; [Graph processing](architecture/EXECUTION.md#node-and-execution-lifecycle) owns node transitions. Domain record schemas, sole writers and reconciliation protocols remain subject to AG-U*, SA-U* and NU-U*. These semantics do not approve a new Store, journal, WAL, global manager or cross-Store transaction.
+
+### Three distinct commits
+
+| Dimension | Formal meaning and required evidence | Failure boundary |
+|---|---|---|
+| World / Runtime commit | An applicable governed operation has applied its supported canonical update in the active Runtime. Exact operation/content, authoritative state/provenance and applicable Processor/History evidence establish what happened; a formally recorded no-effect result is distinct from a changed world value | Application and subsequent evidence/History publication are separate steps. A partial or uncertain application cannot be reported as unapplied; a published formal result followed by delivery failure remains a formal result |
+| Domain coordination commit | The domain's sole authorized state writer has accepted a version-bound coordination transition, with the exact operation/result association required by that domain | It cannot create, erase or contradict world effects. Failure to record completion does not prove the world operation failed or authorize resubmission. A plan/admission/transition record is not proof of a later action/materialization/intake |
+| Persistence / snapshot commit | A valid supported bundle and its required resources have been published by the applicable save-catalog boundary | Serialized bytes or PREPARED alone do not prove publication. A published catalog remains committed when a later journal/cleanup step fails; verify the catalog and retained resources before deciding the disposition |
+
+Function return, callback completion, Future completion, an Event ID alone and a coordinator's in-memory flag are not substitutes for these proofs. A signed in-memory Event attestation is not proof that a checkpoint containing it has been published. No single universal application line or transaction is imposed on every supported operation; the owning operation must identify its actual mutation and formal-result boundaries.
+
+For a result-recording coordination transition, the exact formal result must be established before the coordinator claims that result. Pre-submission coordination may precede world application but grants no action permission. Snapshot capture represents its verified capture view, which may precede later Runtime effects even if catalog publication happens later. The three commits need not be one atomic transaction. A permitted lag must be explicit, retain exact references and have an approved reconciliation path; otherwise capture/continuation must reject or remain blocked. No domain may silently treat a stale coordination record as permission to repeat a committed operation.
+
+### Commit knowledge and UNKNOWN
+
+Commit knowledge is relative to a named operation, commit dimension and Timeline, not a success flag or a new shared enum/schema.
+
+| Proven disposition | Required handling |
+|---|---|
+| Proven not committed | Evidence proves no applicable canonical submission took effect, including no unresolved in-flight application. Reconsideration still requires the domain's current qualification and retry policy; V1 Graph has no automatic retry |
+| Proven committed | Preserve the exact formal result and known effects. Action success, coordination completion and persistence publication must each be established separately |
+| UNKNOWN | Available evidence cannot establish either disposition. Do not convert it to Failed, not executed, cancelled or success. Block a second effectful attempt, including one disguised by a new ID or fresh qualification |
+| Committed, coordination incomplete | Reconcile the exact prior result; never reapply it to repair progress. A known world commit is not made UNKNOWN merely because its coordination record is missing |
+| Committed in Runtime, not yet persisted | Preserve the live result; do not claim crash recoverability. The last published checkpoint may predate it |
+| Checkpoint published, later finalization failed | Inspect catalog transaction identity and resource/bundle verification. Failure notification alone does not undo publication or justify a second save operation |
+
+UNKNOWN can be discharged only by independently verified, exact identity/content/version/Timeline and state/result evidence under the owning recovery contract. Absence from a list, a lost callback, timeout, cancellation, matching prose or receipt retrieval is insufficient. Obtaining a new permit does not resolve an old operation's ambiguity. Read-only diagnosis and authorized reconciliation are distinct from a new effectful attempt. Preserve applicable Runtime/History recovery-required protections; a domain-local ambiguity must also block its affected work without inventing an unsupported global recovery API. Compensation remains a new independently authorized G-3 operation, not a retry or rollback.
+
+### Crash guarantee and restored authority
+
+**APPROVED V1 POLICY: checkpoint-based recovery.** V1 targets the most recent successfully published checkpoint that passes verification, restoring its supported ancestry/components under the existing save/restore contract. Publication remains the existing SaveManager catalog boundary defined above and in the Runtime contract; this policy does not redefine its commit mechanism. It does not promise recovery of every Runtime commit after that checkpoint's capture, including operations after publication. If an Event changed the active Runtime but no new checkpoint containing it was published before a process crash, recovery of an older checkpoint can omit that Event and its effects. Absence from restored state does not prove the operation never occurred in the former live Runtime. External effects and uncertain commit outcomes remain subject to UNKNOWN and reconciliation; neither omission nor recovery authorizes blind replay. Interrupted save publication follows the existing catalog recovery contract, not an arbitrary operation recovery log.
+
+**V1 NOT PROVIDED: per-operation durability.** It is not an implicit prerequisite for Graph, Structure Admission or MNU, nor a guarantee for each MAU, Event or MNU transition. V1 introduces no WAL, independent per-operation event log, cross-Store atomic transaction, global transaction manager, automatic recovery execution or blind retry. Existing save-publication journal behavior is unchanged. Each domain must still close its own supported checkpoint encoding, evidence continuity and reconciliation gates; this product decision does not close AG-U*, SA-U* or NU-U*.
+
+Per-operation durability remains a possible independent future upgrade, not a V1 implementation task. Before adopting it, separately design, review and approve operation identity, durable ordering, result/commit proof and recovery/reconciliation protocols covering affected canonical state and evidence, including the crash model and acknowledgement point. No future mechanism is selected or authorized here. The V1 product-policy choice is closed; documentation and consumers must not claim the stronger guarantee.
+
+Restoring historical state, reconciling domain coordination, assembling a Runtime and obtaining current execution qualification are four separate gates. Verified Events, signatures and ancestor identities may survive as history. Old permits, receipts and execution authority do not become current through deserialization, matching IDs or new object construction. A restored reference is not a fresh grant; domain consumers must requalify through their actual trusted entry. No automatic continuation, terminal-MNU reopening, unlimited materialization grant or blind signal redelivery follows from recovery.
+
+<a id="shared-core-contract-foundation"></a>
+## Shared foundation for MAU, structure admission and MNU
+
+**DOCUMENT-CONTRACT** identifies existing obligations referenced below. **PROPOSED** identifies this design's application to the three domains. **UNRESOLVED** is an implementation gate, not a default. This section does not approve a new issuer, record encoding, Store, signature purpose or commit path. Its B1/B2A/B2B/B2C design labels are independent of the blueprint's B0–B9 construction IDs.
+
+### Foundation obligations and exact scope
+
+| ID | Shared obligation and authority | Application to the three domains |
+|---|---|---|
+| SF-01 | DOCUMENT-CONTRACT: identity and current state remain with WorldState and the applicable owner; see [data authority](DATA_CONTRACTS.md) | PROPOSED: references bind exact subject identity, domain record identity/version and Timeline; names, equal values and object IDs are insufficient. Definition, execution and analysis identities remain distinct |
+| SF-02 | DOCUMENT-CONTRACT: source binding, evidence qualification and actual consumption are separate | PROPOSED: record the exact request, source, applicable evidence and verification result; a model citation or signature alone grants no permission. Missing evidence remains missing |
+| SF-03 | DOCUMENT-CONTRACT: G2 checks operation-relevant state and provenance, including ABA | PROPOSED: freeze the exact required dependency set for each attempted operation and recheck at its actual authority boundary. No generic whole-world or all-cognition invalidation is introduced |
+| SF-04 | DOCUMENT-CONTRACT: G1 closure, independent validation and conflict handling retain their own scope | PROPOSED: a sequential Graph is not a candidate-collection round. Where an operation genuinely needs multiple candidate sources, its admitted policy must define membership and closure before generation |
+| SF-05 | DOCUMENT-CONTRACT: G-4, [Persistence](architecture/PERSISTENCE.md), signed History and branch verification govern ancestry | PROPOSED: restored historical references retain origin; pending work and old permits are never inherited as executable qualification. Sibling evidence requires explicit authority and cannot be substituted |
+| SF-06 | DOCUMENT-CONTRACT: Runtime permit, Session validity, source admission and domain operation permission are independent | PROPOSED: definition authors, generators and Directors cannot qualify their own effects. Each new attempt obtains current qualification through the existing trusted entry and final validation |
+| SF-07 | DOCUMENT-CONTRACT: Processor/History duplicate handling uses the exact admitted Event and its evidence | PROPOSED: domain operation identity must map to exact immutable content and its formal result. Same identity with different content rejects; incomplete publication never authorizes replay. New identity is not a retry escape |
+| SF-08 | DOCUMENT-CONTRACT: PREPARING/APPLYING/recovery-required, G-3 and existing error propagation remain in force | PROPOSED: distinguish rejection, unsupported, unresolved, confirmed no-effect, committed effect and uncertain partial write. An aggregate preserves diagnostic exceptions, not cleanup ownership; compensation needs its own admitted operation |
+| SF-09 | DOCUMENT-CONTRACT: capture, verification, reconstruction and publication are separate gates | PROPOSED: each domain must specify a supported codec, version, verification and capture/recovery protocol before durable operation. No generic journal or cross-Store transaction follows from this section |
+| SF-10 | DOCUMENT-CONTRACT: [Runtime](ARCHITECTURE.md) and [blueprint lifecycle](COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) preserve exact creation/cleanup responsibility | PROPOSED: a live responsibility survives Future completion, error retrieval and Runtime.stop. New resources need exact custody and authorized cleanup; read-only record processing alone does not invent a new resource lifecycle |
+
+### State ownership and cross-contract dependency matrix
+
+| State | Final authority | Readers/proposers | Confirmation and recovery |
+|---|---|---|---|
+| MIU and accepted world structure | DOCUMENT-CONTRACT: canonical WorldState and operation-specific validation | Authorized projections; M2/M5 propose | Runtime changes use the applicable governed world boundary; trusted initialization/verified restoration retain their restricted scope |
+| Graph Definition | PROPOSED: admitted immutable definition version maintained within K2/K3 responsibility | M1/M4 propose; execution reads | Definition admission does not issue execution permission; see [Graph design](architecture/EXECUTION.md#action-graph-domain-design) |
+| Graph Execution and node state | PROPOSED: one Runtime-bound Graph execution coordination responsibility in K2/K3 | Executor requests transitions; others read qualified snapshots | Sole state writer must reconcile exact Processor evidence; concrete custody/capture mechanism remains AG-U1/U3 |
+| MNU formal state and transitions | PROPOSED: one narrative-domain transition responsibility under K3 governance, distinct from Director analysis | Director proposes; recipients receive authorized projections | Continuity, verification and persistence gate NU-U1/U2; see [MNU design](architecture/WORLD_SIMULATION.md#narrative-unit-domain-design) |
+| Seed/candidate/derived artifact | PROPOSED: M5 maintains generation inputs and noncanonical artifacts | Authorized demand producers | No independent world write authority; accepted commitments are never regenerated as cache |
+| Belief / Memory | DOCUMENT-CONTRACT: owner cognition and canonical Memory governance | Owner-scoped consumers and validated proposals | [Memory](MEMORY_DESIGN.md) and [social cognition](SOCIAL_CAUSAL_DESIGN.md); narrative or Graph state never substitutes |
+| Event / Observation | DOCUMENT-CONTRACT: controlled Event issuance, Processor/History; controlled Observation issuance/store | Domain result producers; authorized observers | Formal world evidence and observer knowledge remain separate |
+| Timeline / LOD | DOCUMENT-CONTRACT: branch verification; independent Simulation/Perception/Cognition domain responsibilities | Scoped consumers; budget/precision requests | New domain snapshots do not reissue authority or fuse the three axes |
+
+| Dependency | Kind | Interface / evidence | Construction effect |
+|---|---|---|---|
+| MIU to MAU execution | DOCUMENT-CONTRACT bounded operations; PROPOSED general MAU binding | IC-03–07; exact identity and relevant reads | Node qualification requires the applicable object/operation contract |
+| Formal MAU result to MNU | PROPOSED feedback | Exact committed result and qualified source, not planned effect | MNU design can proceed independently; integration waits for result consumer validation |
+| MNU to autonomous MAU | PROPOSED read-only signal | IC-08/09; no selection or permission inheritance | Signal delivery/consumption contract precedes integration, not all Graph features |
+| Interaction to structure | Approved design baseline | Typed StructureRequest source; IC-12/15 | First structure slice need not await MNU or general Graph |
+| MNU to structure | PROPOSED optional source | IC-10 plus independent qualification | Only narrative-triggered expansion waits for MNU source/disclosure contracts |
+| Accepted structure to MNU | PROPOSED feedback | Formal state/event evidence and recipient access | Installation does not automatically inform NPCs |
+| Three domains to persistence | DOCUMENT-CONTRACT foundation; PROPOSED new record coverage | IC-15 and explicit domain codec/verification | Durable slices wait for their own supported capture/restore protocol |
+
+### Interface composition index
+
+Each row carries producer, consumer and result direction explicitly. SF-01–10 apply to all rows; the referenced domain owns exact inputs, outputs and failure dispositions. These identifiers refine existing IC boundaries without adding callable APIs.
+
+| Interface | Producer → consumer / request direction | Input → output | Authority / version / failure | Persistence and recovery |
+|---|---|---|---|---|
+| CF-AG / IC-03–07 | M1/M4 → K2 admission; K2 → M2, M2 returns K2 | Graph/MAU definition and exact current context → qualified attempt or explicit rejection, then formal result | Definition/execution versions and current permits independent; Graph coordinator cannot sign action qualification | Definition may persist as data; execution cannot resume until AG-U3 reconciliation is supported |
+| CF-SA / IC-12 | Interaction mechanism → M5 → X3/K2 proposal; validated outcome returns to requester | Source-bound demand, seed constraints, candidate and dependencies → qualification/admission/materialization evidence or unresolved | Request is not admission; SA-U1 decision required; exact content and Timeline bound | World evidence retained through supported checkpoint; interrupted application never blindly retried |
+| CF-NU / IC-08/09 | Director proposes to narrative transition responsibility; authorized MNU projection → M1 | Prior MNU version plus evidence → validated transition or rejection; read-only recipient signal | Formal transition writer distinct from analyzer; signal has scope/expiry, no action permission | Stable transitions persist; ranking caches may recompute; NU-U1/U2 gate durability |
+| CF-NS / IC-10 | Director → M5; M5 returns requester | Authorized narrative demand → candidate or unresolved | No world, perception or action authority is conveyed | Uses CF-SA; historical demand cannot restore old permits |
+| CF-P / IC-15 | Domain responsibility → K3/K4 capture/reconstruction | Explicit versioned domain state and formal result references → verified state or refusal | No latest-version substitution or authority reissuance | Separate verification, reconstruction, reconciliation and publication; unsupported data fails closed |
+
+### Composition gates and V1 scope
+
+PROPOSED design order: freeze the applicable shared references and responsibility decisions; design Graph, structure and MNU independently; approve each domain's unresolved authority/persistence choice; then implement separately scoped slices. The blueprint's lifecycle/object prerequisites remain applicable to implementation. No implementation is authorized by this design section.
+
+V1 design candidates are (a) one actor, bounded acyclic Graph with Sequence only and fresh qualification per node, (b) interaction-triggered demand for one constrained structure, (c) one evidenced MNU with read-only recipient signals. Numerical limits and closed wire schemas must be specified by the implementation contract before admission; absent limits are not unlimited. Parallel, generic numerical physics, automatic retries, narrative steering and cross-domain atomicity remain excluded. Graph feedback, MNU feedback and new structure are runtime feedback edges, not circular construction prerequisites.
+
+UNRESOLVED implementation gates are indexed by AG-U*, SA-U* and NU-U* in the domain designs. Their decisions require evidence, the exact approving responsibility and synchronized domain/data/runtime documentation. This foundation cannot close them by reference alone.

@@ -3,7 +3,7 @@
 > **Status: approved Phase 3B/3C excerpts migrated; excluded scope remains pending.**
 > This is staged documentation migration, not new implementation or test evidence. Only explicitly marked source ranges have been copied.
 
-The original [ARCHITECTURE.md](../ARCHITECTURE.md) remains byte-identical. Existing data, meta-contract and specialized definitions retain their frozen owners. Historical, held, reference-only and old-entry material is not implicitly migrated; source-stage descriptions remain qualified.
+The byte-identical preservation statement applies to the original documentation-migration operation, not to subsequent architectural amendments. Under the [L0 authority rules](../COGNITIVEWORLD_META_ARCHITECTURE.md), the [L1 blueprint](../COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) owns global module organization and interface indexing; [ARCHITECTURE.md](../ARCHITECTURE.md) retains L2 Runtime authority, and this document retains its declared L4 domain scope. Historical excerpts keep their source-stage qualifications; references within quoted source text to shared architecture authority identify the original source within its current scope. Existing data, meta-contract and specialized definitions retain their frozen owners.
 
 ## Purpose
 
@@ -1006,3 +1006,108 @@ The following document dependencies come from the frozen charter; they do not as
 Pending migration. Retain original phase boundaries, historical decisions and distinctions between approved principles, implemented paths and planned capabilities. Dated verification evidence remains owned by the existing [REPOSITORY_STATUS.md](../REPOSITORY_STATUS.md); this skeleton reports no test result.
 
 Contact: ankorgine@outlook.com
+
+<a id="structure-admission-domain-design"></a>
+## Structure Admission domain design
+
+**PROPOSED — conditional design for review.** The approved first-slice direction is interaction-triggered typed StructureRequest; the restricted EventProcessor path is a preferred evaluation candidate, not an approved new write capability. Initial acceptance authority remains UNRESOLVED under [Runtime architecture](../ARCHITECTURE.md#hybrid-lazy-world-expansion-selected-direction-acceptance-boundary-unresolved). [SF-01–10](../META_CONTRACTS.md#shared-core-contract-foundation) apply. This section neither installs a structure operation nor supersedes the existing unresolved acceptance decision.
+
+### Evidence and object distinctions
+
+SOURCE-CONFIRMED: [StructureRequest](../../src/cognitive_world/content/structure_request.py) carries request, target, Timeline and knowledge category, and returns deferred without allocation. It contains no admission grant. [RuntimeContentInstaller._install](../../src/cognitive_world/content/installation.py) dispatches a world installation Event before preparing cognition and registering Agents/ready. Failure may retain world_installed for manual recovery. EXISTING-IMPLEMENTATION is bounded content installation, not general Seed admission or a cross-Store transaction.
+
+| Role | Proposed semantic responsibility and continuity |
+|---|---|
+| Seed | Versioned constraint source referenced by exact identity, immutable version/content and provenance; the trusted world configuration selects applicable constraints. Seed is not a deterministic generation proof or authority to overwrite history |
+| StructureRequest | Demand with exact source operation, current Runtime/Timeline qualification and existing target/anchor reference. Existing request data needs a separately validated source association before use; a target string does not prove target existence |
+| Candidate | Immutable candidate identity/content association, referenced seed/constraints, required existing commitments, proposed entities/relations/capabilities, bounded dependencies and uncertainties. M5 holds candidate data without canonical writes |
+| Derived Artifact | Recomputable search/projection/analysis from valid inputs; invalidation follows dependencies. It cannot silently become an accepted commitment |
+| World Commitment | Formally accepted constraint or structural fact with exact identity/version, admitted effect and history source; authority must be selected under SA-U1 |
+| Materialized Structure | Accepted structure made concrete enough for a supported mechanism. Canonical effects follow their own approved transition; caches may materialize computational detail without new facts |
+
+These roles do not prescribe one combined record or lifecycle. Proposed fields are semantic requirements awaiting closed schema/codec approval. An accepted existence commitment may precede internal detail; a newly computed detail may remain a derived artifact. Candidates cannot replace inherited accepted commitments even if generated from the same Seed.
+
+### Demand and qualification
+
+Perception, interaction, exploration and narrative remain eligible source categories after their own contracts close. V1 selects interaction only. Narrative demand requires IC-10 and authorized MNU provenance; it grants no extra approval. Other categories remain rejected/deferred until their source validator is installed, not aliased to interaction.
+
+PROPOSED V1 begins with a known canonical anchor and a verifiable unmaterialized/partially determined structural commitment. The interaction mechanism reports missing required detail and issues a source-bound demand; it does not report the attempted action successful. If neither target nor a qualifying anchor/commitment can be verified, retain unknown/deferred. Completely undetermined existence is outside the first slice pending SA-U1/U2; it is not permission to invent a door or region at an arbitrary ID.
+
+Qualification must independently validate the following before any formal write:
+
+- Exact request source, actor/host operation scope, trusted current time, Timeline, generation and relevant authorization. Actor permission to interact is distinct from trusted host permission to admit structure.
+- Seed identity/version/content and prior commitment references. A seed update can affect new permitted generation only; no reinterpretation of accepted historical structure.
+- Canonical identity uniqueness and reference continuity; no name-based merging, hidden replacement, duplicated Entity or capability with no supported mechanism.
+- Complete relevant state/provenance dependencies, negative/absence checks where required, finite typed properties and exact proposed entity/relation/capability set.
+- Typed topology, connection endpoints, local frames and supported non-Euclidean transitions. Connectedness does not prove distance, reach, collision, audibility or visibility; unsupported cross-space transforms remain unresolved.
+- Applicable safety/content/world constraints, resource bounds and supported physical mechanisms. Budget failure means incomplete/unresolved, not nonexistent.
+- Existing history, ancestor commitments, branch scope and compatibility. Sibling structure or old restored requests cannot authorize a write.
+
+Candidate generation may call a provider outside final publication locks using captured inputs; final validation must recheck current dependencies before application. Any lock/callback placement must first be reconciled with L2/P0-A. This design does not move existing callbacks or claim that a generic new scope is safe.
+
+### Formal admission alternatives
+
+| Dimension | Restricted EventProcessor operation | Independent Kernel-compatible acceptance |
+|---|---|---|
+| Approving authority | Requires explicitly installed trusted host policy and operation-specific validator; a SystemEventFactory call alone is insufficient | Requires an explicitly approved acceptance authority and protected mutation boundary |
+| Commit point | Must bind exact request/candidate/qualification and actual permitted update; APPLYING begins irreversible-risk interval, COMPLETE evidence proves publication | Must define its own acceptance and publication points, and reconcile them with WorldState/History authority |
+| History/idempotency | Can reuse exact Event identity/evidence and duplicate checks, with new operation mapping independently defined | Must prove equivalent identity, history and duplicate safeguards without a competing Event Store |
+| Partial failure | Inherits world apply before later evidence/History publication and recovery-required; cannot promise atomicity | Must specify all intermediate outcomes, recovery blocking and lock ordering explicitly |
+| Persistence/restore | Reuse only after new domain codecs, signed payload coverage and reconstruction checks are admitted | Requires explicit capture/verify/restore integration as well as historical compatibility |
+| Ordinary action distinction | Admission records structural authority only; no actor success, perception or cognition implied | Same semantic separation remains mandatory; no permitless alternate runtime writer |
+
+PROPOSED recommendation: investigate a finite structure operation through EventProcessor, with exact source/qualification/content binding and independently validated actual write set, reusing its History and recovery protections. This is not an ordinary physical action Resolution; nor does a structure Event prove a door was opened. SA-U1 must approve whether this path covers initial acceptance, only commitment-preserving materialization, or both through distinct operations. Until then, no Event type, issuer, handler exemption or WorldUpdate permission is granted. The independent alternative remains a decision option, not a fallback when Processor rejects.
+
+### Materialization, identity and failure
+
+PROPOSED first slice handles one bounded non-Agent structure. Validate the complete identity set first, construct candidate typed Entity state and supported capability declarations, then validate references/relationships as a joint set. Publish only through the chosen protected world boundary; no visible dangling endpoint or partially qualified object may be treated as interactable. The exact batch representation and invariant enforcement require SA-U2. The design does not assert the existing WorldContentBatch can represent every new structure.
+
+Creating a referenceable canonical MIU does not imply its interaction permission, location consistency, observer knowledge or action success. The requester must obtain current authorized target evidence and submit a fresh independently qualified action; it cannot resume an old failed Attempt using retained permits.
+
+| Boundary | Proposed required disposition |
+|---|---|
+| Generation/qualification failure | Preserve request outcome and uncertainty; no canonical mutation; candidate resources remain under exact creation/cleanup custody |
+| Candidate superseded / dependency ABA | Reject that candidate, retain accepted world facts; fresh generation requires a separately qualified request |
+| Duplicate request or candidate | Exact operation/content/result association must be verified; same identity/different content rejects; same intended effect/new ID cannot bypass commitment conflict checks |
+| Admission rejected before application | No successful admission receipt or successful-interaction Event |
+| World apply or History publication uncertain | recovery-required; prevent blind replay, fresh admission IDs or automatic rollback |
+| Commitment accepted but materialization incomplete | Preserve accepted commitment and exact responsibility; unsupported use stays unresolved; continuation requires proved prior disposition and current permission |
+| Restore / fork | Restore accepted identities and evidence; never regenerate them as cache. Pending candidate/request is historical data only; verify ancestry, state and fresh qualifications before any new work |
+
+### First interaction-triggered slice
+
+| Step / responsible role | Input → output | Next-step qualification / failure |
+|---|---|---|
+| Interaction entry | Current action context plus known anchor/commitment → typed demand | Missing canonical basis remains unknown; no success claim |
+| M5 generation | Valid demand and exact Seed constraints → bounded candidate | Unsupported/missing detail stays unresolved; generator cannot approve |
+| Independent qualification | Candidate plus current relevant canonical reads → verification outcome | Source, identity, topology, mechanism and write-set mismatch rejects |
+| Selected admission authority | Exact qualified operation → formal commitment/evidence | SA-U1; absent authority blocks, not defaults |
+| Governed materialization | Valid commitment plus exact structure set → canonical MIU/relations | May share a bounded operation only if explicitly approved; no cross-Store atomicity assumption |
+| Observation and fresh interaction | Formal state → independently authorized evidence → new Attempt | The original request conveys neither knowledge nor renewed action permission |
+| K4 verification | Domain state/evidence → verified checkpoint/reconstruction | SA-U3; no new live permits on restore |
+
+### Decisions and acceptance
+
+| Gate | Decision status / minimum needed |
+|---|---|
+| SA-U1 | UNRESOLVED, user decision: formal initial-acceptance authority, scope and commit point; compare the alternatives above. Preferred Processor reuse is not approval |
+| SA-U2 | PROPOSED, awaiting approval: first slice limited to known commitments, one non-Agent structure and finite supported typed effects; close exact operation source, batch/write set, identity/duplicate binding, Seed schema and qualification responsibilities |
+| SA-U3 | UNRESOLVED, implementation blocker: canonical encoding, historical verification, checkpoint/restore support and interruption reconciliation; accepted commitment versus materialization continuity must be explicit |
+
+Acceptance must cover forged/missing demand source, arbitrary missing target, repeated request/content mismatch, concurrent overlapping candidates, source and state ABA, non-Euclidean unsupported transforms, relation cycles/dangling references, capability without mechanism, budget failure, branch/sibling isolation, commit then response loss, partial materialization, ordinary and control-flow exceptions, and retry refusal while uncertain. Preserve existing content, WorldState default-deny, WB-01, P0-A, Session, History and restore assertions. No automatic cleanup/rollback is a test oracle.
+
+```mermaid
+flowchart LR
+    I[Interaction with known anchor] --> Q[Source-bound typed demand]
+    Q -. request only .-> G[Seed-constrained candidate]
+    G --> V[Independent qualification]
+    V --> A[Admission authority decision gate]
+    A -->|approved formal boundary required| C[Accepted commitment]
+    C --> M[Governed materialization]
+    M --> W[Canonical MIU and relationships]
+    W --> P[Verified Timeline persistence]
+    W --> O[Access validation and Observation]
+    O --> N[Fresh actor decision and qualification]
+    A -->|uncertain write| R[Recovery Required]
+    M -->|partial failure| R
+```

@@ -3,7 +3,7 @@
 > **Status: approved Phase 3B/3C excerpts migrated; excluded scope remains pending.**
 > This is staged documentation migration, not new implementation or test evidence. Only explicitly marked source ranges have been copied.
 
-The original [ARCHITECTURE.md](../ARCHITECTURE.md) remains byte-identical. Existing data, meta-contract and specialized definitions retain their frozen owners. Historical, held, reference-only and old-entry material is not implicitly migrated; source-stage descriptions remain qualified.
+The byte-identical preservation statement applies to the original documentation-migration operation, not to subsequent architectural amendments. Under the [L0 authority rules](../COGNITIVEWORLD_META_ARCHITECTURE.md), the [L1 blueprint](../COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) owns global module organization and interface indexing; [ARCHITECTURE.md](../ARCHITECTURE.md) retains L2 Runtime authority, and this document retains its declared L4 domain scope. Historical excerpts keep their source-stage qualifications; references within quoted source text to shared architecture authority identify the original source within its current scope. Existing data, meta-contract and specialized definitions retain their frozen owners.
 
 ## Purpose
 
@@ -1074,3 +1074,128 @@ Current normative definitions remain with their frozen owners, including [DATA_C
 
 
 Contact: ankorgine@outlook.com
+
+<a id="action-graph-domain-design"></a>
+## Action Graph domain design
+
+**PROPOSED — conditional domain design for review, not an installed execution contract.** Approved baselines are MAU composition, distinct definition/execution, and one execution coordination responsibility within K2/K3. The proposals below do not authorize a concrete object to issue permits or weaken current B3 provenance. [Shared foundation SF-01–10](../META_CONTRACTS.md#shared-core-contract-foundation) and the [L1 blueprint](../COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) apply. This section is outside historical migrated quotations.
+
+### Evidence and responsibility boundary
+
+HEAD-CONFIRMED (2108f636e1713dae0df8f7b73abf371624868126): [ActionProposal](../../src/cognitive_world/decision/action_proposal.py) captures a proposal and originating permit. [ActionResolutionFlow](../../src/cognitive_world/resolution/action_flow.py) resolves an Attempt and creates only an eligible Event. [Processor](../../src/cognitive_world/event/processor.py) independently validates, marks APPLYING, applies WorldState, then publishes evidence/History; its existing recovery-required handling applies to uncertain later failure. WORKTREE-CONFIRMED ONLY: the protected working-tree [ActionResolutionFlow](../../src/cognitive_world/resolution/action_flow.py) additionally validates a current NPC selection, and [Stepwise.advance](../../src/cognitive_world/resolution/stepwise.py) rejects derived/multistep execution and never mints child qualification. These working-tree restrictions are not capabilities established by that HEAD. PROPOSED Graph coordination below is not an installed general Graph executor.
+
+PROPOSED: add a narrowly scoped **Graph execution coordination responsibility**, owned by the canonical Runtime assembly in K2/K3. It alone changes one execution's node states. Definition producers, UI, Director, physics and workers may submit requests/results but cannot mutate that state. This is the minimum additional responsibility; SimulationRuntime, ActionProposal and Stepwise do not acquire it by naming. Its exact object, synchronization, custody and capture protocol require AG-U1/U3. It owns no world facts, Event Store or cognition Store.
+
+### Definition, execution and MAU semantics
+
+| Record role | Proposed semantic content and identity | Authority |
+|---|---|---|
+| MAU definition | Stable action-semantic identity/version; subject, predicate, object and explicit additional roles; modifiers, preconditions, expected effects, source and uncertainties | M1/M4 can propose. Parsing cannot replace unknown subjects or turn expected effects into facts |
+| Graph Definition | Immutable identity/version/content association; node identities, MAU versions and typed edges; bounded scope and explicit operation coverage | Admitted definition responsibility within K2/K3; edits create a new definition version, never mutate an active execution |
+| Graph Execution | Distinct execution identity, exact definition version, actor and Runtime/Timeline context; node disposition and exact attempt/result references | Sole Graph coordinator; a definition can have separate executions, but changing identity cannot replay a prior operation |
+| Node execution | Exact MIU references, current relevant state/provenance, selected action source and qualification, execution/result disposition | Coordinator records state; existing trusted action source issues qualification, K2 verifies effects |
+| Formal result | Exact Attempt/Resolution/Event identity and Processor completion evidence, or supported no-Event unresolved disposition | Existing formal execution and History remain authoritative |
+
+These are semantic requirements, not approved Python fields, JSON names, codec versions or a universal action schema. Optional roles and modifiers must have closed typed meaning for the chosen mechanism. Unknown modifiers remain unsupported/clarification, not silently ignored. Node identity alone, equal names and a retained old object reference cannot authorize an MIU operation.
+
+### Edge semantics and V1
+
+| Edge | Required meaning | Execution gate |
+|---|---|---|
+| Sequence | Successor is considered only after predecessor outcome is reconciled | Order alone does not imply success, causality or authorization |
+| Dependency | Successor requires a specified verified predecessor result | Missing/failed/uncertain result cannot satisfy it |
+| Conditional | A scoped predicate over qualified inputs determines branch eligibility | Unknown remains blocked; evaluation must bind current source and version |
+| Alternative | An explicitly selected branch excludes incompatible alternatives for this execution | Selection source/rule must be admitted; arrival order is not a rule |
+| Parallel | Potential concurrent readiness | Requires separate shared read/write, conflict, locking and partial-completion contract; excluded from V1 |
+
+PROPOSED V1: one actor, a finite acyclic definition and Sequence edges, with one in-flight node at a time. Fresh current selection/qualification is required for each node; successor semantic content is re-presented to the actor's normal decision entry, not automatically executed from the predecessor's permit. Refusal, a different selected action, unresolved result or non-success stops advancement and records the exact disposition. Definition admission authorizes consideration only. Dependency/Conditional/Alternative may be represented only after their own approved schema/validator exists; unknown edge kinds reject the entire definition. Cyclic graphs and automatic loops are excluded.
+
+### Node and execution lifecycle
+
+**Approved semantic baseline:** Completed means processing reached its evidenced terminal disposition, not that the action achieved its intention. A fully processed no-effect or unsuccessful formal result is Completed with its independently evidenced outcome, never Failed merely because the goal was unmet. The concrete Graph representation remains PROPOSED; this does not rename existing StepwiseProgress, Resolution or Processor statuses. In particular, legacy Stepwise FAILED is not a Graph processing-status contract.
+
+Three dimensions remain independent under [shared commit knowledge](../META_CONTRACTS.md#commit-knowledge-and-recovery-semantics):
+
+| Dimension | Meaning and evidence boundary |
+|---|---|
+| Processing Status | Created/Blocked/Ready/Executing/Completed/Failed/Cancelled describe this proposed Graph lifecycle. Created covers admitted but not yet evaluated work; Blocked covers unavailable prerequisites. No additional Pending state is introduced. Failed is a terminal failure to complete the required processing, supported by a precise failure disposition; it is not an unsuccessful action outcome. Unknown disposition uses the existing proposed Recovery Required blocking representation, whose encoding remains AG-U3 |
+| Action Outcome | Preserve the supported Attempt/Resolution/Event result: achieved intention, did not achieve intention or confirmed no effect only when the applicable domain evidence establishes it. Unsupported/unresolved evaluation is not a fabricated failed-action Event. These are semantic descriptions, not approved new enum values; a Resolution success alone does not prove formal application |
+| Commit Knowledge | Proven not committed, proven committed or UNKNOWN for the specified operation and commit dimension. A formally recorded no-effect Event is committed as a formal result without claiming a world-value change. Coordination-record absence does not make an independently proved world commit unknown; snapshot publication is assessed separately |
+
+Completed requires the exact supported formal result association and completion evidence for the node's required processing chain, or an explicitly supported terminal no-Event disposition. Coordinator flags and callback returns alone are insufficient. Where required delivery is still pending, retain the actual incomplete disposition; do not resubmit the MAU to finish delivery. A no-Event terminal representation and its completion proof remain AG-U2/U3 gates, not a generic exception-to-Completed rule.
+
+| Transition | Required condition / effect |
+|---|---|
+| Created → Blocked | Definition is valid but required input/result/actor qualification is unavailable; no execution right |
+| Created/Blocked → Ready | Dependencies verified and exact current domain/source qualification established; Ready is a revocable readiness assessment, not a new permit |
+| Ready → Blocked | Relevant identity, value, provenance, actor/session, Timeline or qualification changes; discard that attempt candidate and revalidate from current inputs |
+| Ready → Executing | Sole coordinator claims the node once; actual submission independently enters existing Runtime/domain/final commit validation |
+| Executing → Completed | Exact formal result and all required processing completion evidence match; record the supported Action Outcome separately, including unsuccessful/no-effect results |
+| Executing → Failed | Proven processing/qualification failure with no unresolved application; retain exact reason and any previously committed prefix. A no-effect or unsuccessful fully processed result is excluded |
+| Created/Blocked/Ready → Cancelled | Current coordinator accepts cancellation before irrevocable application; source revocation and submission ordering must prove no unresolved in-flight write |
+| Executing → Recovery Required | Write/result/recording disposition is uncertain, including coordinator update failure after Event commit |
+| Recovery Required → Completed/Failed/Cancelled | Explicit reconciliation proves the exact processing disposition and commit knowledge; any cancellation covers only work proved revocable. Preserve committed effects/prefixes; no automatic return to Ready or replay |
+
+Qualified is not a second stable node state: qualification is an independently verifiable input to Ready and final submission. An Executing cancellation request records intent only until exact evidence establishes the irrevocable effects and the still-revocable remainder. It cannot relabel an already processed node Cancelled or erase a committed prefix. Completed, Failed and Cancelled do not grant a new attempt; reconciliation from Recovery Required is not re-execution. V1 permits no automatic retry, parallel execution or automatic continuation, and at most one unresolved in-flight attempt per node.
+
+Graph processing completion and Graph goal attainment are also separate summaries. A fully processed execution may have an unmet goal. V1 stops advancement on a non-success outcome as already specified, but retains that node's Completed processing state; unexecuted successors retain their justified blocked/cancelled disposition, not fabricated results. Any uncertain node blocks continuation as recovery-required. No aggregate summary overrides node evidence or deletes completed prefixes. Terminal execution never reopens; a new deliberate execution still requires current actor qualification and duplicate checks.
+
+#### Evidence-driven transition matrix
+
+The following matrix refines the proposed transitions; it does not introduce new runtime statuses or promise that existing MAUs all produce Events. Commit Knowledge here concerns the node's world/formal-result submission, not checkpoint publication. `Not established` in Outcome is absence of an evidenced classification, not a new outcome enum. No row authorizes automatic retry or successor execution.
+
+| Current Status | Evidence / Result | Next Status | Action Outcome | Commit Knowledge | Continuation / retry / reconciliation |
+|---|---|---|---|---|---|
+| Created/Blocked | Required source, dependency or supported result unavailable | Blocked | Not established | Proven not committed only if no submission/in-flight work is proved | No execution; fresh validation may establish Ready |
+| Created/Blocked | Exact prerequisites and current qualification established | Ready | Not established | Proven not committed for this attempt | Submission still requires final validation |
+| Ready | Qualification/dependency stale before submission | Blocked | Not established | Proven not committed | No replay of the stale candidate |
+| Ready | Sole coordinator claims the exact node attempt | Executing | Not established | No commit yet proved; update knowledge from actual submission evidence | One unresolved attempt only |
+| Executing | Formal processing completed and intended result verified | Completed | Achieved intention under the supported domain contract | Proven committed for an Event-bearing result | Successor considered only under its independent qualification |
+| Executing | Formal processing completed with confirmed no-effect result | Completed | Confirmed no effect; intention not achieved where evidenced | Proven committed formal Event, no claimed state delta | V1 stops advancement; no MAU replay |
+| Executing | Formal processing completed but intended result not achieved | Completed | Preserve the supported unsuccessful outcome and actual effects | Proven committed for an Event-bearing result | Retain all effects; stop V1 advancement |
+| Executing | Qualification or processing rejected, exact pre-application disposition proved | Failed | No action result asserted from rejection alone | Proven not committed | No automatic retry; new consideration needs current authority and duplicate checks |
+| Executing | Exception after possible application; disposition cannot be established | Recovery Required | Not established; retain any separately verified facts | UNKNOWN | Block new effectful attempt; exact reconciliation required |
+| Executing | Event committed, but coordinator completion update failed | Recovery Required until reconciliation | Preserve the exact evidenced result; do not infer processing completion | Proven committed, coordination incomplete | Never reapply; reconstruct the association and required completion evidence |
+| Executing | Cancellation requested after some formal effects | Executing while disposition pending, or Recovery Required if uncertain | Preserve actual effects/outcome; request is not a result | Known prefix committed; remainder separately proved or UNKNOWN | No blanket Cancelled; only proved revocable work may be cancelled |
+| Created/Blocked/Ready | Authorized cancellation proves no unresolved/irrevocable application | Cancelled | Not applicable; no action result fabricated | Proven not committed for cancelled work | Terminal; no automatic reopening |
+| Recovery Required / restored Executing | Exact historical Event association and full required processing completion proved | Completed by reconciliation | Original evidenced outcome | Proven committed | No MAU execution; restored successors require fresh qualification |
+| Recovery Required / restored Executing | Event exists but association or required completion proof is missing | Recovery Required | Retain only independently established outcome facts | Event may be committed; node association/completion unresolved | No fuzzy matching, resubmission or new-ID escape |
+| Recovery Required | Exact proof of terminal processing failure, with no unresolved application | Failed by reconciliation | Preserve any separate prior result, never infer action failure | Proven not committed for failed work; any prefix remains committed | No automatic retry |
+
+All terminal rows require evidence that the specified processing disposition is final. An Event's world commit, Observation delivery, node completion and snapshot publication are separate facts. Exact association binds Graph Execution identity, definition version, node, attempt, MAU proposal/content, applicable Resolution and formal Event/History evidence. Existing ActionProposal/Attempt/action-result bindings are only part of that chain; general Graph identity and durable reconciliation are not implemented. Missing exact association remains AG-U2, not permission to identify results by similar content or an Event ID alone.
+
+### Execution, duplicate handling and recovery
+
+1. M1/M4 proposes a definition; admitted definition validation checks identities, boundedness, typed edges, supported mechanisms and exact MIU references. Malformed/unknown/unauthorized input rejects without world mutation.
+2. The coordinator opens an execution only through its trusted Runtime assembly. Each node obtains the original trusted player/NPC source independently; parent and child inherit no permit, selection receipt or grant. NPC selection may decline the planned action.
+3. Proposal → Attempt → Resolution → EventFactory → Processor → History remains the only applicable action path. Read sets are captured by the operation, revalidated at submission and checked for ABA; Graph-level version equality is insufficient.
+4. Duplicate node submissions compare exact execution/node/attempt/content associations. Same-content complete results return their verified association; mismatches reject. Executing/uncertain entries cannot start another attempt. Mapping operation identity to exact formal Event before submission is AG-U2, not a promise that every action emits an Event.
+5. If node one commits and node two fails, retain node one's effect and history. No snapshot restore or inverse update follows. Compensation requires an independently authorized operation under L3 G-3.
+6. After a restart/fork, preserved definition and result history are data only. Verify exact ancestry and Processor status before reconciling completed prefixes. Old pending work is ineligible; V1 performs no automatic continuation. Any fresh execution must return to trusted actor selection. Unsupported/ambiguous status retains recovery-required.
+
+### Interfaces, evidence and acceptance gates
+
+CF-AG/IC-03–07 use SF-01–10. Definition request producers are M1/M4; definition/execution consumer is K2/K3. M2 returns candidates to K2. Coordinator result reconciliation consumes exact formal evidence, not prose, an Event ID alone, a Future outcome or a truthy success flag. Persistence/capture must freeze a coherent execution view without holding a coordinator lock while waiting on a worker or provider. New locks must preserve P0-A and cannot add a reverse wait into Publisher/Coordinator → Candidate Fence → Candidate Registry.
+
+Required acceptance includes malformed definitions, all unsupported edges, exact actor/target/source binding, independent successor refusal, same-thread reentry and thread competition, duplicate node submission, state ABA, generation/session invalidation, predecessor success plus successor failure, cancellation before/after application, commit followed by coordinator-record failure, ordinary/control-flow failure, stale restored progress and sibling branch rejection. Original single-action, B3, WB-01/WB-02, Session, Fence, History and reconstruction assertions remain intact. Proposed tests are not execution evidence.
+
+| Gate | Decision status / minimum needed |
+|---|---|
+| AG-U1 | PROPOSED, awaiting approval: assign the sole Runtime-bound coordinator responsibility; select exact assembly, locking and strong custody contract without parallel Runtime/Store |
+| AG-U2 | UNRESOLVED, implementation blocker: exact node-attempt/formal-result identity binding and trusted per-node source entry; existing Stepwise cannot grant it |
+| AG-U3 | UNRESOLVED, implementation blocker: admitted record schemas/bounds, codec/capture and reconciliation protocol, including failure between Event commit and coordinator record update |
+
+```mermaid
+flowchart LR
+    L[M1 or M4 semantic candidate] -.-> D[Definition validation]
+    D --> C[Runtime-bound execution coordinator]
+    C --> Q[Fresh actor source and domain qualification]
+    Q --> A[ActionProposal then Attempt]
+    A --> R[Domain calculation and Resolution]
+    R --> E[EventFactory and Processor final validation]
+    E --> W[Formal world application]
+    W --> H[History and processing evidence]
+    H -->|exact result reconciliation| C
+    E -->|uncertain application or publication| X[Recovery Required]
+    H -->|coordinator recording failure| X
+```

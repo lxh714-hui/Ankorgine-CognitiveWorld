@@ -3,7 +3,7 @@
 > **Status: approved Phase 3B/3C excerpts migrated; excluded scope remains pending.**
 > This is staged documentation migration, not new implementation or test evidence. Only explicitly marked source ranges have been copied.
 
-The original [ARCHITECTURE.md](../ARCHITECTURE.md) remains byte-identical. Existing data, meta-contract and specialized definitions retain their frozen owners. Historical, held, reference-only and old-entry material is not implicitly migrated; source-stage descriptions remain qualified.
+The byte-identical preservation statement applies to the original documentation-migration operation, not to subsequent architectural amendments. Under the [L0 authority rules](../COGNITIVEWORLD_META_ARCHITECTURE.md), the [L1 blueprint](../COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) owns global module organization and interface indexing; [ARCHITECTURE.md](../ARCHITECTURE.md) retains L2 Runtime authority, and this document retains its declared L4 domain scope. Historical excerpts keep their source-stage qualifications; references within quoted source text to shared architecture authority identify the original source within its current scope. Existing data, meta-contract and specialized definitions retain their frozen owners.
 
 ## Purpose
 
@@ -614,3 +614,97 @@ The following document dependencies come from the frozen charter; they do not as
 Pending migration. Preserve the frozen charter historical-retention and status-reporting responsibilities; no capability or test result is established by this skeleton.
 
 Contact: ankorgine@outlook.com
+
+<a id="narrative-unit-domain-design"></a>
+## Narrative Unit domain design
+
+**PROPOSED — conditional domain design for review.** Approved baselines require stable MNU identity/version, recoverable formal transitions, recomputable analysis, and V1 read-only opportunity/pressure signals. This section does not install NarrativeGuidance, change existing candidate scoring or grant a new world/cognition writer. [Shared foundation SF-01–10](../META_CONTRACTS.md#shared-core-contract-foundation), [NarrativeGuidance limits](../DATA_CONTRACTS.md#narrativeguidancev1--reserved-future-domain-boundary-not-implemented) and the [blueprint](../COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) govern the design. Historical migrated text retains its original scope.
+
+### Evidence and meaning
+
+SOURCE-CONFIRMED: [ConflictOpportunityScheduler.discover](../../src/cognitive_world/runtime/conflict_opportunity.py) validates owner-scoped situation/candidates and returns bounded findings while changing only scheduler lifecycle data. Goal tension is explicitly subjective, and observed affordances do not prove action success. EXISTING-IMPLEMENTATION is not a durable MNU state machine. DOCUMENT-CONTRACT: reserved NarrativeGuidance cannot create facts, modify Belief/Memory, issue execution permission or force a unique outcome.
+
+PROPOSED: one MNU has a unified identity/version and four separately evidenced dimensions. They are related components of that MNU state collection, not four new minimum units. A dimension can be unknown, inactive or unsupported without manufacturing an all-purpose numeric score.
+
+| Dimension | Formal semantic basis | Changes requiring new validated evidence |
+|---|---|---|
+| Conflict | Specify whether objective incompatible world constraints, declared exclusive resource requirements, or owner-subjective tension | Establishment, continuation, escalation, mitigation and resolution each cite applicable changed conditions. Goal conflict alone never proves objective incompatibility |
+| Opportunity | A supported possibility linked to explicit prerequisites and scope, not guaranteed success | Available, discovered by a particular observer, expired/missed, or used are distinct claims. Discovery requires observer evidence; use requires matching formal result |
+| Information Gap | Distinguish world facts, each authorized observation/known consumption, subjective claims and unavailable knowledge | Hearing, understanding and believing cannot be inferred from delivery alone. Missing evidence of knowledge is not proof of ignorance; private content cannot be exposed through the gap projection |
+| Time Pressure | Explicit simulation-time window/deadline and conditions under which a possibility changes | Due time changes eligibility only; it neither executes an Event nor fabricates the missed consequence. Wall-clock delay does not advance simulation time |
+
+### Formal state, derived state and single responsibility
+
+| Role | Proposed content / authority |
+|---|---|
+| MNU formal state | Stable identity/version; exact Timeline/scope; participant and related MIU references; dimension claims with epistemic category, supporting evidence, validity and lifecycle; validated transition continuity |
+| Transition record | Prior version, proposed new state, exact evidence/source and applicable rule/version, validation decision and effective simulation time. It records narrative-domain disposition, not a new world occurrence |
+| Analysis cache | Scores, forecasts, ranking, explanations and speculative links derived from a known formal version; can be discarded and recomputed, cannot validate itself or change formal state |
+| Recipient projection/signal | Bounded authorized subset linked to exact MNU version, recipient, source and validity; excludes hidden participant/evidence identifiers where even identity would disclose information |
+
+PROPOSED: a single **narrative-domain transition responsibility**, explicitly bound to canonical K3 assembly, validates and applies formal MNU transitions. Director analyzers propose; they do not self-certify evidence or write the formal record. Persistence belongs to K4's admitted capture/verification path; no parallel Event Store or cognition Store is introduced. NU-U1 must approve the exact state home, custody and sole-writer mechanism. Existing scheduler `_tracked` state cannot silently become it.
+
+MNU formal truth means a validated narrative-domain assertion with a declared epistemic basis, not world truth of every proposition mentioned. Objective references are checked against canonical world/history; owner-subjective evidence remains labeled and access-limited. A Memory citation proves provenance of a recollection, not that its story occurred. Cache recomputation never rewrites historical transitions. A formal transition can cite derived analysis only as a proposal input; acceptance must independently verify the required primary evidence.
+
+### Lifecycle and transition conditions
+
+PROPOSED minimal lifecycle: Proposed candidate → Active → Ended, with explicit reason and evidence. Proposed is noncanonical. Active may include unresolved dimensions; a reviewed transition cannot assert resolution while required evidence is unknown. Separate ineligibility/needs-review indicators handle stale dependencies without inventing a historical world effect. Recovery Required blocks further formal transitions and delivery when persisted state or its transition publication is uncertain; exact representation awaits NU-U2.
+
+| Transition | Validation / result |
+|---|---|
+| Candidate → Active | Qualified creation source, exact scope/identity and primary evidence; validate all asserted dimensions, retain unknowns; duplicate identity/content handled under SF-07 |
+| Active v → Active v+1 | Compare expected prior version and current relevant evidence. Conflict escalation/mitigation, opportunity availability and time pressure require their own supported predicates; elapsed ticks or higher analysis scores alone do not prove world change |
+| Active → Ended | Explicit resolved/expired/superseded/invalidated basis and scope; preserves prior states and event references. Ended does not delete a participant, Goal, Memory or world consequence |
+| Evidence changes | Revalidate dependent claims, mark unsupported knowledge appropriately, withdraw stale signals. Never edit original Event or belief to preserve a preferred narrative |
+| Ended → new consideration | V1 does not reopen a terminal identity. A new MNU may explicitly reference the ended one with fresh evidence and qualification; no old signal or permit is reactivated |
+
+Multiple MNUs coexist under independent identities/scopes. Shared participants do not prove duplicate identity or mutual consistency. Duplicate-source detection preserves distinct causal situations; conflicting claims are independently checked under applicable rules, not resolved by arrival order or narrative desirability. V1 does not arbitrate a universal tension score, merge arbitrary MNUs or prioritize NPC actions. Budget exhaustion defers analysis/delivery without erasing formal state.
+
+### Disclosure and read-only guidance
+
+Director analysis receives only its explicitly admitted evidence scope. A system-level projection may be broader than a recipient's knowledge, but that does not grant the Director unrestricted private cognition access. It must not infer another owner's Belief from a world fact or use a global memory scan. Separate scopes are required for analyst input, formal transition evidence and recipient output.
+
+V1 signal kinds are Opportunity, Conflict Pressure, Time Pressure and Information Gap. These are semantic categories awaiting closed encoding, not installed event types. Signals identify a suggestion's existence and basis only within the recipient's authorized view. New world information must first use a legitimate Observation/communication path with its own validation; existing System Notification or SystemDialoguePrincipal credentials are not reusable Narrative Director authority.
+
+PROPOSED delivery order: verify exact current MNU version and trusted signal source → check intended recipient, validity, Runtime/Timeline and permitted evidence projection → present read-only signal as an optional cognition input under NU-U3. Recipient processing may ignore/refuse it. Any Belief/Memory update still requires authorized evidence, consumption where applicable and normal cognition governance; any MAU still requires independent decision and current execution qualification.
+
+V1 signals cannot modify candidate scores, ordering, Goal priority, event schedule or exploration budget, create candidates on behalf of an NPC, issue an action grant or directly request a world mutation. Existing bounded scheduler relevance behavior is a separate existing slice; it is not a precedent for this new guidance channel. Later steering requires separately approved bounded-influence contracts.
+
+Signal identity/content, recipient and exact MNU version bind duplicate handling. Repeated delivery must not refresh its validity or multiply effects; expired/stale signals reject without a world failure Event. A V1 signal has no automatic acknowledged/understood state: transport receipt, L1 consumption and semantic comprehension remain distinct. Delivery failure preserves formal MNU state and does not fabricate knowledge. An old signal can remain audit data after restore but cannot execute or be redelivered as fresh authority.
+
+### Persistence, history and failure
+
+Approved baseline: formal MNU identity/version/transitions require recoverable continuity; temporary scores and forecasts may recompute. PROPOSED persistence stores the formal state and transition evidence through an explicitly admitted K4 representation, with validated ancestry and integrity. It does not reuse EventHistory as an arbitrary narrative log or alter Event signature payloads. NU-U1/U2 decide the exact storage/capture relationship.
+
+Before publication of a transition, validate the prior version, evidence, operation source and allowed state changes under a coherent Runtime view. Only the sole transition responsibility can advance the version. Concurrency must reject a stale expected version; no lost-update merge is implied. A crash or BaseException between formal state and transition evidence publication cannot be reported as success; uncertain continuity blocks publication/delivery pending explicit recovery. No automatic rollback or second commit follows.
+
+Cold Restore verifies state/transition versions, supported codec and ancestry, then rechecks active validity and evidence before fresh delivery qualification. Preserve ended MNU history and origin Timeline; do not reopen it because a deadline or cache was lost. Child branches retain verified ancestor dispositions but may develop independently through new authorized transitions; sibling state is not inherited. Unsupported historical semantics reject or remain unavailable under an explicit compatibility policy, never substitute latest rules.
+
+### Interfaces and first slice
+
+CF-NU/IC-08/09 binds proposed transition input, formal state and recipient projection. CF-NS/IC-10 is an optional later connection: MNU proposes a sourced structural demand, M5 generates candidates and Structure Admission independently qualifies/accepts; Director gains no world writer. Formal action results can trigger MNU reevaluation through verified evidence without requiring a direct Graph callback. Accepted structure reaches NPC cognition only through authorized information paths.
+
+PROPOSED first slice: one supported opportunity grounded in an existing verified observation/affordance, one recipient, stable MNU transition history and one read-only opportunity signal. Retain the four-dimension schema contract but do not assert unsupported conflict, information-gap or deadline facts. Direct scoring, multi-MNU arbitration, automatic reopening and structure-triggering guidance are excluded until their specific contracts close.
+
+Required acceptance includes subjective Goal tension misclassified as world conflict, opportunity mistaken for action success, unobserved private information and identifier leakage, Memory content mistaken for truth, forged source, stale version/expiry, two concurrent transitions, repeated signals, recipient refusal with unchanged scores/Goals, failed delivery, time advancement without automatic consequences, ordinary/control-flow interruption during persistence, fork/sibling isolation and terminal history retained on restore. Evidence tests must separately assert no world/cognition mutation and no new execution qualification. These are proposed acceptance conditions, not test results.
+
+| Gate | Decision status / minimum needed |
+|---|---|
+| NU-U1 | PROPOSED, awaiting approval: assign sole formal MNU transition responsibility under K3 governance, choose canonical state home and strong custody distinct from analyzer/cache |
+| NU-U2 | UNRESOLVED, implementation blocker: exact state/transition encoding, time/validity bounds, atomic version comparison, capture/signature/restore and uncertain-publication reconciliation |
+| NU-U3 | UNRESOLVED, implementation blocker: admitted signal source/recipient projection and cognition intake protocol, including consumption versus mere delivery; no reuse of notification authority |
+
+```mermaid
+flowchart LR
+    E[Formal results and authorized evidence] --> V[Independent narrative transition validation]
+    D[Director analysis] -. proposes .-> V
+    V --> M[Versioned formal MNU state]
+    M --> P[Admitted persistence and transition continuity]
+    M --> S[Scoped read-only signal candidate]
+    S --> A[Recipient source and disclosure validation]
+    A --> C[NPC independent cognition]
+    C -->|only if separately evidenced and authorized| B[Governed Belief or Memory update]
+    C -. autonomous MAU proposal .-> Q[Fresh action qualification]
+    Q --> F[Formal world execution]
+    F -->|verified result feedback| E
+```
