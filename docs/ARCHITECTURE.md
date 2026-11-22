@@ -256,6 +256,435 @@ Evidence from one environment MUST NOT substitute for evidence from an unverifie
 
 This section MUST NOT change the project's Python support policy solely to accommodate P01.
 
+#### 2. GC-1 — Acceptance, FIFO and Exact Submission
+
+Gateway MUST 在接纳创建请求时建立精确 CreationAttempt、原 Gateway 责任关联和可验证的 Gateway-local acceptance order。
+
+并发 `begin_world` / `begin_restore` 的成功接纳 MUST 形成一个 Gateway-local 全序，并具有可验证的接纳线性化点。
+
+该点 MUST 能区分接纳成功与接纳失败，以及相对于关闭准入的先后关系。
+
+UI 发起时间、wall-clock 时间戳和线程启动顺序 MUST NOT 被用作权威接纳顺序。
+
+接纳失败的请求 MUST NOT 被记为成功接纳的位置。
+
+成功接纳后发生的构造、提交或执行失败 MUST 保留原接纳事实，不得反向改写为接纳从未发生。
+
+设施忙碌 MUST NOT 单独成为拒绝有效创建请求的理由。
+
+现有 Gateway closed、active Session 和 removal 前置检查继续有效。
+
+有效 Pending Attempt MUST 按原接纳顺序派发。
+
+Foreground replacement 和 supersession MUST NOT 自动取消、跳过、释放、重排或转移旧 Attempt 的责任。
+
+同一 Attempt 的派发资格 MUST 至多有效取得一次。
+
+接纳顺序、dispatch claim、关闭准入和获准的 GC-2A 终结 MUST 具有相容、可验证的局部先后关系，防止重复提交或在提交资格关闭后提交。
+
+该局部协调 MUST NOT 被扩张为全局 J、跨 Store 事务或全局 Scheduler。
+
+尚未实际提交的 Attempt MUST NOT 被表示为已经具有 submission Future。
+
+真实 Future 仅在实际 submit 返回后取得并与精确 Attempt 关联；关联失败 MUST NOT 丢失或替换该真实 Future。
+
+Future 缺失 MUST NOT 单独证明 submission 未发生。
+
+提交在途、可能已接受但未返回 Future、返回后未完成关联等事实 MUST 分别保留。
+
+Pending 不设新增数量硬上限，不自动淘汰、到期或取消。
+
+活动设施有界 MUST NOT 被描述为 Pending、历史记录或总内存占用具有有限保证。
+
+---
+
+#### 3. GC-2A — Gateway-close-driven Pre-submission Conclusion
+
+原 Gateway MAY 在其正常关闭准入流程中，逐项形成精确 Pending Attempt 的提交前责任结论，但 MUST 同时证明：
+
+1. 精确 Attempt 身份及原 Gateway 责任关系；
+2. 实际 submission 从未发生；
+3. 不存在仍可能执行 submission 的派发、设施构造或提交过程；
+4. 该 Attempt 的未来派发资格已经永久关闭；
+5. 已取得设施及其他执行义务已经合法处置；
+6. local readiness 和 Warmup 关联义务已经核算；
+7. 不存在该结论范围内未核算的效果或 UNKNOWN；
+8. 完整证据已经保留，且正式结论至多有效生效一次。
+
+Future 为 None、空 blocker、索引移除、close 返回或 foreground 替换 MUST NOT 单独构成上述证明。
+
+Dispatch claim 已取得或设施正在构造时，MUST 先证明相关过程已停止且不再可能提交，并核算已取得资源，才能判断是否满足提交前结论条件。
+
+Submission 在途、可能已接受或真实 Future 尚未关联的情形 MUST NOT 被改判为普通未提交终结。
+
+歧义 MUST 保持 OPEN / UNKNOWN。
+
+该结论 MUST NOT 被报告为 P01 Future cancellation。
+
+其历史结论、依据及后续相关证据 MUST 保留适用的既有证据与 UNKNOWN 处理边界，不得引入自动重试或恢复。
+
+---
+
+#### 4. GC-2B — Explicit Pending Cancellation Not Granted
+
+GC-2A MUST NOT 被用于间接授予显式用户 / API Pending cancellation 权限。
+
+持有 Attempt 引用、访问 Gateway、观察 Pending 或替换 foreground MUST NOT 单独构成取消资格。
+
+Supersession 不构成 cancellation。
+
+在合法请求入口、请求者资格、授权来源、精确 Attempt 范围和竞争处理另行获批前，该权限保持 NOT GRANTED。
+
+已提交任务的真实 Future cancellation 继续遵守 P01，不因本条改变。
+
+---
+
+#### 5. GC-3 — Exact Facility and One-shot Termination Helper
+
+原 Gateway MAY 在获准范围内组织其精确 CreationAttempt 专用 Facility 的终结。
+
+设施 MUST 与精确 Attempt 绑定，并排除其他 Attempt 和非创建消费者。
+
+同一 Gateway MUST 至多具有一个未完成终结的 Creation Facility，以及一个在途 termination helper。
+
+构造或提交歧义期间 MUST 保留相应资格，不能据此创建第二设施。
+
+Helper MUST 是精确、一次性的执行资源，并在启动前进入原 Gateway 的责任与发现链。
+
+关联 MUST 包含：
+
+- Exact Attempt identity；
+- Exact Facility identity；
+- Helper identity；
+- 启动证据；
+- shutdown 调用及结果；
+- 异常及捕获时 traceback；
+- helper 的内部完成报告；
+- Gateway 对结果的接收；
+- helper 执行终结的独立观察；
+- 完成记录及发现路径；
+- 对退出门禁的依赖。
+
+阻塞 shutdown MUST NOT 在 Qt GUI 线程、目标 executor worker、可能重入的 callback，或持有目标工作所需锁的等待上下文中执行。
+
+Helper 的内部完成报告、最后一条语句、finally 执行或通知发送 MUST NOT 单独证明 helper 已不再执行。
+
+Gateway MUST 取得 helper 主体之外、与精确执行身份关联的终结证据。
+
+启动失败、shutdown 异常、未返回等待、worker 终结知识不足、helper 无法观察或完成记录失败 MUST 保留原责任及适用的 OPEN / UNKNOWN。
+
+不得因这些失败自动创建第二设施或重试原创建。
+
+本权限 MUST NOT 扩展为一般 R08 shutdown、R07 Job / provider termination、任意资源清理或责任转移。
+
+---
+
+#### 6. GC-4 — Completion Evidence and Independent Release Predicates
+
+##### GC-4.1 Helper Capacity Release
+
+仅在以下条件全部成立时，MAY 释放 helper 执行额度：
+
+1. 精确 helper 的启动及执行身份已经建立；
+2. Gateway 已接收其完成或异常结果；
+3. 已从 helper 主体之外独立确认其执行已经停止；
+4. 完成或异常记录已经保留；
+5. 不存在尚未完成的 helper 主体。
+
+内部完成报告、signal 到达、timer tick 或带超时等待的返回 MUST NOT 单独构成上述证明。
+
+Helper 执行额度释放 MUST NOT 单独证明其设施已经终结，亦 MUST NOT 单独释放其他未闭合责任。
+
+##### GC-4.2 Facility Capacity Release
+
+下列事实 MUST 分别保留，不得仅凭其中一种推断其他全部事实：
+
+- shutdown 已调用；
+- shutdown 的正常成功返回或异常结果；
+- 适用的 worker / 设施终结证据；
+- 资源回收证据；
+- helper 已完成；
+- Gateway 已接收相关完成结果；
+- Facility 残留义务已闭合；
+- Facility capacity 已释放。
+
+仅在以下条件全部成立时，MAY 释放设施额度：
+
+1. 精确 Facility 已确认；
+2. 不存在仍在途的构造或 submit；
+3. 获准的 shutdown 已正常成功完成，或者满足本条规定的严格替代终结证据路径；
+4. 适用的设施执行、worker 终结及资源回收证据已经取得；
+5. 相关 termination helper 已完成，并经独立观察确认不再执行；
+6. Gateway 已接收相关完成结果；
+7. Facility 自身残留义务已经核算；
+8. 完成记录已经保存；
+9. 额度释放仅有效生效一次。
+
+###### Normal Shutdown Completion Path
+
+Shutdown 正常成功返回时，仍必须取得上述其余全部终结证据。
+
+正常返回本身不自动证明所有 worker、设施工作、helper 和残留义务均已闭合。
+
+###### Strict Alternative Termination Evidence Path
+
+获准的 shutdown 已被调用，但其执行发生异常时，MAY 通过严格替代证据路径证明 Facility 已达到与正常成功终结等效的最终状态。
+
+该路径必须同时满足：
+
+1. 精确 Facility 身份已经确定；
+2. shutdown invocation 已发生；
+3. shutdown 异常及 traceback 已完整保留；
+4. 不存在仍在途的 Facility construction 或 submit；
+5. Facility 已不再接受新的工作；
+6. 所有属于该 Facility 的 worker 均已通过独立、可靠证据确认停止执行；
+7. 不存在尚未执行、仍可能启动或仍在执行的相关工作；
+8. 不存在可能继续产生 Facility 执行效果的未闭合 callback 或后台工作；
+9. 适用的资源回收及设施终结义务已经闭合；
+10. 相关 termination helper 已经独立确认停止执行；
+11. Gateway 已接收完整的 shutdown 异常、终结证据及完成结果；
+12. Facility residual obligations 已全部核算；
+13. 完成记录已经保留；
+14. Facility capacity release 仅有效生效一次。
+
+替代证据 MUST：
+
+- 绑定精确 Facility；
+- 来自受支持的公开后端合同或独立、可靠的终结观察；
+- 明确证明其覆盖范围；
+- 不依赖 shutdown 异常本身；
+- 不依赖单一 worker 状态、内部通知或单个完成标志；
+- 不使用未经支持的私有 Executor API；
+- 不将尚未证实的事实推断为已完成。
+
+###### Failure and UNKNOWN
+
+Shutdown 异常 MUST NOT 单独证明 Facility 物理上未终结，也 MUST NOT 单独证明 Facility 已经终结。
+
+如果无法证明替代路径中的任一必需条件，Facility 相关责任及额度 MUST 保持未释放，适用未知事实 MUST 保持 OPEN / UNKNOWN。
+
+Helper 在 shutdown 异常后独立终结，可以满足 helper 额度判据，但不自动满足 Facility 额度判据。
+
+不得因 shutdown 异常自动重试，也不得在 Facility 额度合法释放之前创建第二设施。
+
+本条不授予一般 shutdown 例外权，不扩大 R08 权限，不转移原 Gateway 责任。
+
+##### GC-4.3 Next Pending Dispatch Eligibility
+
+下一 Pending 派发 MUST 另外验证：
+
+- Facility 额度可用；
+- helper 额度可用；
+- Gateway 未关闭；
+- FIFO 顺序合法；
+- 业务冲突检查通过；
+- 不存在禁止该项派发的相关 UNKNOWN。
+
+前设施额度未合法释放前，MUST NOT 创建下一设施。
+
+##### GC-4.4 Attempt Formal Conclusion
+
+Attempt 正式结论 MUST 独立满足 P01 或 GC-2A 的全部责任核算要求。
+
+Facility capacity release MUST NOT 自动终结 Attempt。
+
+Helper capacity release MUST NOT 自动终结 Facility。
+
+Attempt 正式结论 MUST NOT 自动释放 Gateway 的其他责任。
+
+Facility 已完成而 Attempt 仍有无关 OPEN 义务时，该 Attempt、原持续承担者及证据 MUST 继续可发现；这些义务不得被静默消除。
+
+四类判据 MUST 分别记录、验证，且重复请求 MUST NOT 产生重复释放效果。
+
+---
+
+#### 7. GC-5 — Pending Business Conflict
+
+所有仍然承担执行责任的 Attempt 都必须参与业务冲突检查。
+
+不得只依据 foreground `_entry` 判断 Gateway 是否空闲。
+
+但也不得把所有 OPEN Attempt 一律解释为所有业务永久不可执行。
+
+必须根据真实资源依赖、执行阶段及残留义务作出精确判断。
+
+##### Formal State Matrix
+
+| Attempt 状态 | New World / Restore 接纳 | Listing | Save | Preview | Removal |
+|---|---|---|---|---|---|
+| Accepted / Pending | SAFE-A | REVALIDATE | REVALIDATE | BLOCK | BLOCK |
+| Dispatch claimed | SAFE-A | REVALIDATE | REVALIDATE | BLOCK | BLOCK |
+| Facility construction | SAFE-A | REVALIDATE | REVALIDATE | BLOCK | BLOCK |
+| Submission in progress | SAFE-A | REVALIDATE | REVALIDATE | BLOCK | BLOCK |
+| Real Future associated | SAFE-A | REVALIDATE | REVALIDATE | BLOCK | BLOCK |
+| Callable executing | SAFE-A | REVALIDATE | REVALIDATE | BLOCK | BLOCK |
+| Callable completed | SAFE-A | REVALIDATE | REVALIDATE | REVALIDATE | REVALIDATE |
+| Facility terminating | SAFE-A | REVALIDATE | REVALIDATE | REVALIDATE | REVALIDATE |
+| Facility completed / Attempt OPEN | SAFE-A | REVALIDATE | REVALIDATE | REVALIDATE | REVALIDATE |
+| Attempt formally concluded | SAFE-0 | REVALIDATE | SAFE-0 | SAFE-0 | SAFE-0 |
+
+##### State Definitions
+
+###### SAFE-A
+
+只表示不应仅仅因为该 Attempt 或 Facility 忙碌而拒绝新的创建请求接纳。
+
+仍然必须执行：
+
+- Gateway closed 检查。
+- Active Session 检查。
+- Removal 检查。
+- FIFO 派发。
+- Facility 独占限制。
+
+SAFE-A 不代表立即执行。
+
+###### REVALIDATE
+
+必须重新验证实际资源、Catalog、Binding、Lease、Fingerprint 及残留义务。
+
+不能将未验证状态报告为安全。
+
+**REVALIDATE Scope Clarification**
+
+GC-5 的 REVALIDATE 仅表达对相关业务资源及适用的既有验证条件进行重新核验。
+
+它 MUST NOT 单独被解释为授予或证明：
+
+- 原子 Catalog Snapshot；
+- 跨实例一致性；
+- 跨进程一致性；
+- HR-01 E 所列的其他新增 Listing 一致性能力。
+
+当前读取不能提供可靠验证时，MUST NOT 将结果声明为已经验证的一致结果；继续遵守适用的既有 fail-closed 合同。
+
+本澄清不改变 HR-01 F 的原始矩阵及四个定义，也不解除 E 的任何条件。
+
+###### BLOCK
+
+当前 Attempt 的执行责任仍然可能与 Preview 或 Removal 发生冲突。
+
+不得因为该 Attempt 已经失去 Foreground 身份而绕过阻断。
+
+###### SAFE-0
+
+该 Attempt 不再额外增加该操作的阻断条件。
+
+不代表操作自身的正常权限、Binding、Catalog 或 Lease 检查可以省略。
+
+##### Existing Protections
+
+以下既有保护 MUST 保留：
+
+- Save pending checks。
+- Removal token single-use。
+- Binding validation。
+- Catalog fingerprint revalidation。
+- Lease ownership。
+- Stale-preview handling。
+- 原有 fail-closed 行为。
+
+Save、Listing、Management Preview 和 Management Removal MUST 保留现有非创建执行设施，不提前拆分业务 lane。
+
+---
+
+#### 8. GC-6 — B01 Provenance and Warmup Authorization Boundary
+
+##### B01 Approved Semantics
+
+B01 的既有人工批准语义为：
+
+> 首轮正向分支仅限本地 readiness，无 Subscription／Job／provider 效果。
+
+HR-01 决定 G 确认上述语义及其外部批准来源状态。
+
+HR-01 是确认与登记依据，MUST NOT 被描述为已经证明的 B01 最初批准事件。
+
+B01 来源登记 MUST 明确区分：
+
+- 已确认的人工批准语义；
+- HR-01 的确认与登记；
+- 原始批准正文在仓库内未被恢复的事实；
+- 后续权威文档中的交叉引用。
+
+##### Acceptance and Pending Restrictions
+
+接纳及 Pending 观察 MUST NOT：
+
+- 取得 Subscription；
+- 取得 Shared Job；
+- 启动 Provider；
+- 启动后台 inference；
+- 通过隐式关联取得后续资源获取资格。
+
+纯 local-readiness 查询 MUST NOT：
+
+- 改变当前 Job；
+- 创建 Subscription；
+- 关联 Attempt；
+- 启动后台工作；
+- 执行隐藏 adoption；
+- 改变责任归属。
+
+##### Ordinary Warmup Preservation
+
+普通 Warmup 的既有合法合同继续有效，包括普通 entry/restore 的有界预热、既有本地 provider / configuration 范围、Shared Job 共享、失败后的显式 retry、输入 readiness 及 view detach。
+
+本条 MUST NOT 被解释为全局关闭普通 Warmup。
+
+既有显式 retry 权限继续保持，但不得扩张为所有已登记、superseded 或未进入 callable 的 Attempt 均具有重新关联资格。
+
+##### Exact Attempt Association Authorization
+
+任何新的精确 Attempt Warmup 关联或重新关联 MUST 具有独立、明确、可追溯的授权依据。
+
+该依据 MUST：
+
+1. 来自适用的既有授权合同或已经另行批准的生命周期条款；
+2. 明确适用的生命周期转换；
+3. 对应精确 Attempt identity；
+4. 明确授权范围及适用条件；
+5. 能够区分新关联、已有关联延续、显式 retry 和正式 detach；
+6. 能够保留授权来源及关联证据。
+
+Callable entry 本身 MUST NOT 被视为 Warmup 授权。
+
+以下事实单独出现时均不足以建立或重新建立精确 Attempt 关联资格：
+
+- `start()` 调用成功；
+- `associate()` 调用成功；
+- `status()` 返回；
+- UI polling；
+- supersession；
+- 仅有 active Session；
+- 持有 Attempt 引用；
+- Attempt 已登记；
+- 某个 Shared Job 当前存在。
+
+如果无法证明适用的独立授权依据及精确 Attempt eligibility，不得建立或重新建立该关联。
+
+不得根据方法名、当前源码调用顺序或技术可行性推测授权。
+
+不得自行创造新的 Warmup 触发点。
+
+##### Closure and Re-association
+
+对于由原 Gateway 在 GC-2A 正常关闭流程中永久关闭提交资格并形成提交前结论的 Attempt，polling 或 retry MUST NOT 使其静默重新获得 Warmup 关联资格。
+
+对于实际 submission Future 按 P01 处理的 Attempt，其真实 Future identity、取消、callable-entry 和观察语义 MUST 保持不变。
+
+P01 路径 MUST NOT 被用作从未提交 Attempt 的取消权限。
+
+依据既有合同正式 detach 或关闭的 Warmup 关联 MUST NOT 被 polling 或 retry 静默重建。
+
+任何新关联均须具有独立获准的生命周期转换及精确 Attempt eligibility。
+
+显式用户 / API Pending cancellation 继续保持 NOT GRANTED。
+
+本条不得借关联处理间接授予该权限。
+
+---
+
 ### K7 — Delegated Local and External Execution, Reconciliation, Cleanup and Release
 
 Session MUST 对按 K4 接纳的业务任务持续问责。Coordinator MUST 对其明确接受的精确委托执行范围持续履责，包括登记、执行关联、跟踪、证据、失败、清理、报告和完成核验。
