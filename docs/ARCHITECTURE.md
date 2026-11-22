@@ -4,6 +4,332 @@
 
 Under the [L0 governance rules](COGNITIVEWORLD_META_ARCHITECTURE.md), this document owns L2 Runtime Architecture: Runtime structure, formal execution, lifecycle, runtime state management, write boundaries and defined runtime invariants. The [L1 blueprint](COGNITIVEWORLD_ARCHITECTURE_BLUEPRINT.md) owns global module organization, dependencies and interface indexing. Existing detailed contracts and approved boundaries below retain their scope; the blueprint cannot override them. Structural overview passages are interpreted through L1 without changing their domain semantics.
 
+<a id="v211-responsibility-normative-baseline"></a>
+## V2.1.1 Responsibility Architecture — normative baseline
+
+**HUMAN APPROVED — NORMATIVE BASELINE**
+**批准日期：2026-11-20。实现状态：IMPLEMENTATION NOT VERIFIED。**
+
+本节是 V2.1.1 K3、K4、K7、N1、N2 及 Layered Release 的唯一规范正文。批准依据为用户提供的完整报告《粘贴的文本 (1)(20261120-085524)》Part C（已含 Part B 两处最终修订）；原报告 SHA-256：`6F7274012BBD4E164B7DCFF0B644410D50575B587813F6D6B998DABF6274FA15`。原报告的 PENDING FINAL HUMAN APPROVAL 是生成时的历史状态；本记录独立记载后续人工正式批准，不改写原报告。
+
+规范适用顺序：C01–C06 及原有约束；本节 V2.1.1；L3、SA-U1–U3、Timeline 隔离；R01–R15 原始责任定义和完整性矩阵；十六项原始对抗测试及后续获批增量。各项必须兼容，该顺序不是覆盖或放宽其他权威合同的许可。遇到实质冲突须停止受影响实现并取得人工裁定。
+
+C01 Runtime identity、C02 Root／Early Custody、C03 整组责任转移及唯一提交点、C04 五个独立里程碑、C05 E/C、C06 UNKNOWN／Checkpoint 保留原批准语义，本节不重新定义。L3 的操作／提交维度／Timeline、三种提交及 V1 checkpoint 保证继续由 [META_CONTRACTS](META_CONTRACTS.md#commit-knowledge-and-recovery-semantics) 独占；Structure Admission 的 SA-U1–U3 仍见 [领域决策](architecture/WORLD_MODEL.md#decisions-and-acceptance)，不因生命周期批准而关闭。本文的 K3/K4/K7 是生命周期条款编号，不替代 L1 模块编号。
+
+本次只冻结规范并允许只读实施规划，不授予源码修改、测试执行、API／Store／状态枚举／事务创建、Git 提交或远端操作权限。以下正文为批准的规范要求，MUST 不代表现有实现已经满足。
+
+### K3 — Logical Responsibility Identity and Continuous Custody
+
+每项未完义务 MUST 能定位其逻辑 Owner、当前 custody、必要执行条件及结果处置路径。业务任务 MUST 关联原业务 Session、原请求及尝试、业务接纳范围和接纳证据。
+
+每项残留义务 MUST 分别关联原逻辑 Owner、当前持续承担者、Evidence Custodian，以及适用时的 Authorized Executor。关联 MUST 明确精确义务范围、授权和执行条件、结果及证据发现路径，以及完成、合法转移或释放判据。
+
+持续承担者 MUST 确保其明确承担范围的后续处置和结果回收。Evidence Custodian 仅因保存或提供证据 MUST NOT 被视为接受剩余执行、清理或业务对账义务；能够查询 UNKNOWN MUST NOT 被视为具有处理 UNKNOWN 的权限。
+
+同一组件 MAY 兼任上述角色，但每项承担、执行和权限 MUST 分别可证明。“逐项独立识别”MUST NOT 被解释为每项义务必须由不同组件或物理对象承担。
+
+在不存在合法的新承担者时，原逻辑 Owner MUST 被明确识别为该项残留义务的当前持续承担者，而不只是抽象地保留逻辑责任。原物理 Session、Gateway 或 Coordinator 不可用时，MUST 存在合法、实际可用且可发现的持续履责路径，使该项义务仍可被组织、执行、追踪和终结。
+
+原逻辑 Owner 的身份 MUST NOT 被绑定为必须依赖某个已经失效的物理对象。没有合法的新承担者时，MUST NOT 将 Evidence Custodian 或 Coordinator 默认为新的业务 Owner。
+
+物理 Session、Gateway 或 Coordinator 已释放时，原逻辑责任仍 MUST 具有合法、可用的持续履责路径。仅保留证据而没有明确剩余义务承担者 MUST NOT 被报告为责任连续性已经成立。
+
+业务 Session、Player Session、Runtime、generation、Timeline、实现对象和显示 ID MUST NOT 在未经关联证明时互相替代。独立 Session、创建尝试、执行尝试及替换关系 MUST 能明确区分。
+
+对象关闭、Close Requested、替换、detach、不再 active、UI 消失、Future 释放结果或活动引用移除，MUST NOT 单独改变既有责任归属或授权释放。
+
+移除当前保管位置或活动引用之前，未完义务 MUST 已有连续、可发现的 custody。保管位置 MAY 在获准范围内变化，但 MUST 保持原逻辑身份、证据、未完工作和权限边界。
+
+持续 custody MUST 保留履责所需的信息和关联，MUST NOT 被解释为永久保留原始 Python 对象。原 Session、Gateway 和 Coordinator 的逻辑身份及责任关联 MUST 持续可追溯；其运行对象只有在实际依赖及自身义务已闭合或有合格持续承载时才 MAY 依法释放。
+
+Root 或其他既有角色 MAY 在获准委托范围内保管原 Gateway 或 Session 的对象与证据。该 custody 变化 MUST 有精确接收、可检索性、执行条件及后续处置路径的证据，MUST NOT 单独被视为法律 Owner 变更。
+
+原 Gateway 对象释放后，原 R02 身份、创建请求及尝试、部分资源、未采用结果、已知效果、UNKNOWN、未完工作和必要证据 MUST 仍有可履责的持续承载。不存在合格承载证据时，MUST NOT 以物理对象释放消灭原义务。
+
+逻辑责任、物理资源、执行寿命、证据保留及正式责任释放 MUST 分别判断。资源释放前 MUST 核验执行、清理、必要证据、未交付义务及处置权限。
+
+没有剩余依赖且处置义务已闭合的 Runtime、worker、Timer、Coordinator 或其他临时对象 MAY 依法释放，即使上层仍有业务对账义务。UNKNOWN 本身 MUST NOT 成为无限保留无依赖资源的理由。
+
+物理释放 MUST NOT 删除仍需保留的逻辑责任、已知效果、UNKNOWN、身份或证据。仍有实际依赖的对象及证据 MUST 继续保管。
+
+迟到结果、失败和清理证据 MUST 关联原任务及原业务 Session。旧结果 MUST NOT 被静默移交给新 Session，新 Session MUST NOT 将其作为自身任务结果消费。真实移责继续遵守 C03。
+
+结果接收、业务对账和应用世界效果的权限 MUST 分别判断。结果到达 MUST NOT 恢复过期、撤销或不匹配的资格，MUST NOT 自动授予关闭后继续业务执行权。
+
+Gateway 与 Application Root MAY 获得履行外层监督所需的状态及证据。可见性、custody 或证据接收 MUST NOT 自动授予初始化、世界写入、Memory 写入、业务裁定、异常裁定或破坏性清理权。
+
+真实换 Owner MUST 满足 C03；同一 Owner 内受托保管调整不自动构成法律移责。持续承担者的明确化 MUST NOT 被用来绕过真实法律 Owner 变化所需的整组责任转移。
+
+进程内 custody MUST NOT 被表述为任意义务的跨进程持久性。恢复保证继续遵守现有 V1 checkpoint、L3 和 Timeline 合同。
+
+### K4 — Gateway Creation Ownership, Assembly and Session Business Acceptance
+
+Gateway 是 R02 创建责任的架构承担角色，MUST NOT 以当前 DesktopProductGateway 类限定其全部语义。符合相同职责的替代实现 MUST 履行相同合同。
+
+Gateway MUST 在接纳请求的首个可能相关副作用前取得创建责任，并持续跟踪创建准入、部分资源、Host／Publisher 结果、未采用 Session、失败、未终结创建工作和外层义务。
+
+CreationAttempt MUST 标识精确创建请求及尝试，界定资源、执行范围和未完义务，并关联部分初始化、失败及结果。建立记录或协调对象 MUST NOT 单独使其成为独立 Owner。
+
+Host、Publisher 和 RestoreCoordinator MAY 在既有资格内受托构建、初始化、验证 Stage、激活、替换、退役、发布及执行获准局部清理，并 MUST 提供精确资源、实际效果和失败证据。
+
+Gateway 的创建 Ownership MUST NOT 自动授予初始化、专业发布、世界写入、Memory 写入或业务裁定权。专业执行资格也 MUST NOT 自动授予完整 R02。
+
+Session 构造、Runtime 激活或发布、赋值 `_active`、返回结果、引用采用及 Coordinator 登记，MUST NOT 单独证明业务责任接纳。
+
+Session 仅通过有合法权限的业务接纳取得具体任务的 R04 责任。
+
+Session-scoped Business Acceptance Authority MUST 由既有合法 Session 治理授权来源指定。该来源 MUST 本身具有指定相应业务接纳权威的权限；指定 MUST 限定精确 Session、允许接纳的业务范围及可验证的有效条件。
+
+该指定 MUST 沿用既有 Session 治理体系，MUST NOT 创建新的全局权威、全局 Owner 或独立治理根节点。当前不能定位具体授权来源时，MUST 如实保留文档依据或实现证据缺口，MUST NOT 从对象创建、初始化或调用能力推导指定资格。
+
+Responsibility Owner、Business Acceptance Authority、Acceptance Executor、Evidence Custodian 和 Delegated Execution Coordinator MUST 分别可识别。同一组件 MAY 兼任，但各角色 MUST 有可证明的资格依据。
+
+业务接纳权威 MAY 自行执行，或明确委托既有组件／角色执行。不同角色承担接纳执行时，委托 MUST 标识精确执行者、范围和条件，并在接纳之前成立。执行者 MUST NOT 超出委托范围。
+
+Business Acceptance Authority MUST NOT 自行创造自身权限。Acceptance Executor MUST NOT 自行扩大权限。调用者 MUST NOT 通过调用已有接口自我授权，Coordinator MUST NOT 通过登记追认未经授权的接纳。
+
+创建 Session、持有引用、提交 Future、初始化 Runtime、执行或清理能力，MUST NOT 单独产生业务接纳权或指定该权威的资格。事后补写授权 MUST NOT 使此前未经批准的接纳获得追溯合法性。
+
+接纳 MUST 早于相关受托业务执行段启动和首个业务副作用，包括 LLM 调用、外部资源消耗、异步提交、远程作业及可能迟到的结果义务。
+
+纯准备 MAY 在接纳前进行，但 MUST 不产生相关业务副作用、外部请求或未完执行义务。实际启动需承担工作时，MUST 先有合法承担者。
+
+接纳 MUST 能与登记、提交、worker 启动、正式效果、结果接收及对账分别取证。
+
+接纳证据 MUST 建立以下关联：
+
+1. 精确业务 Session 身份。
+2. 精确业务任务身份。
+3. 请求及尝试身份。
+4. 已接纳业务范围。
+5. Business Acceptance Authority 身份。
+6. 授权来源及适用条件，包括指定 Business Acceptance Authority 的既有合法 Session 治理授权来源、该来源的授权依据、精确 Session、业务范围及有效条件。
+7. Acceptance Executor 身份。
+8. 适用时的显式委托及范围。
+9. 适用 Runtime、generation 和 Timeline。
+10. 可识别的接纳边界。
+11. 已接纳义务及相关未完工作，包括每项义务在接纳边界上的初始持续承担者；如该关联由 K3 责任记录承载，接纳证据 MUST 引用能够验证的对应记录。
+12. 证据 custody 及后续发现路径。
+
+第 11 项的记录引用 MUST NOT 被解释为要求新增责任登记 Store。Acceptance Executor 或 Evidence Custodian MUST NOT 仅凭其角色被自动视为初始持续承担者。
+
+本合同不规定新 API、结构或状态枚举。Coordinator 登记 MUST NOT 替代接纳证据，也 MUST NOT 追认未经授权的接纳。证据 custody MUST NOT 授予业务或领域裁定权。
+
+Session 接纳前，原创建／请求承担者 MUST 保留适用 R02 义务及已有资源、工作和结果的处置。无效、失败的接纳或入口异常 MUST NOT 消灭既有义务、实际效果或必要证据。
+
+Session MUST 对其已接纳业务、委托工作、结果及未完业务义务持续问责。Coordinator MUST 对其明确接受的执行委托范围履责，不自动接管 Session 完整责任。
+
+创建进入运行时 MUST 分别证明：
+
+- 哪些创建义务已经终结；
+- 哪些 R02 外层义务仍由 Gateway 保留；
+- 哪些业务已由 Session 通过合法接纳取得；
+- 哪些既有义务已经依法转移。
+
+不得将部分创建义务终结解释为全部 R02 外层责任终结，也不得将 Session 业务接纳解释为 Gateway 全部创建责任自动移交。
+
+新业务初始接纳和普通内部委托 MUST NOT 自动构成 C03。已有同一义务真实更换法律 Owner 时 MUST 满足 C03，MUST NOT 通过拆分任务、重新命名义务或分散记录绕过整组责任转移及唯一提交点要求。
+
+Gateway 关闭或物理对象释放 MUST NOT 结束未闭合 R02。其身份、义务、资源及证据 MUST 按 K3 持续承载。Session 关闭或 inactive MUST NOT 解除原已接纳业务义务。各层分别取证，MUST NOT 含糊报告 Gateway 全部责任已转给 Session。
+
+### K7 — Delegated Local and External Execution, Reconciliation, Cleanup and Release
+
+Session MUST 对按 K4 接纳的业务任务持续问责。Coordinator MUST 对其明确接受的精确委托执行范围持续履责，包括登记、执行关联、跟踪、证据、失败、清理、报告和完成核验。
+
+委托范围 MUST 明确原业务父、允许执行的工作、结果路径及适用限制。Coordinator MUST NOT 被降为仅保存记录，也 MUST NOT 自动取得业务父、世界、Memory、领域裁定或无限清理权限。
+
+Coordinator MUST 对其明确接受的每项未完成执行、结果接收、清理和报告义务维持精确关联，并分别识别当前持续承担者、Evidence Custodian 和适用的 Authorized Executor。
+
+保管执行记录 MUST NOT 单独证明所有执行段均有承担者。Coordinator 将记录或证据交给其他持有者时，MUST 分别证明证据接收，以及每项仍未完成义务的持续承担与合法执行路径。
+
+不存在合格接收安排时，Coordinator MUST 保留自身尚未闭合的委托义务，Session MUST 保留原业务问责。主 worker、Future 或通知完成 MUST NOT 替代该判断。
+
+任务、请求及尝试、父身份及接纳证据、适用 Runtime／Timeline／generation、执行段、外部工作及结果路径 MUST 可精确关联。登记 MUST 先于 Timer 启动和提交，并 MUST NOT 替代业务接纳。
+
+准入、接纳、委托、登记、Timer 启动、提交或回调注册失败时，已有资源、资格、记录及可能启动工作 MUST 仍有明确处置。入口异常 MUST NOT 单独证明没有义务或效果。
+
+受管理范围 MUST 覆盖主 worker、Timer、受托 relay／callback、Presentation retry 及实际获准派生业务。Completion Future 是证据对象，其状态 MUST NOT 单独证明终结。
+
+单纯外部观察 callback 不自动属于原任务；获准执行业务或派生工作的 callback MUST 在启动前纳入合法父责任、执行关联及终结证明。独立操作 MUST 由其合法父主体接纳。
+
+派生准入和父释放 MUST 有可验证边界，防止父已释放后产生无人承担工作。Drain 中已纳管的必要收尾、结果和清理 MAY 按原权限推进，不获得新的业务权限。
+
+Coordinator MUST 跟踪实际委托范围内的外部请求、LLM 调用、远程作业、查询、callback 及迟到结果。外部 provider 按其真实服务合同执行；本地合同 MUST NOT 虚构强制取消或远程终结保证。
+
+本地 worker 返回、Future 完成、连接关闭、超时和取消请求 MUST NOT 单独证明外部执行终结或无外部效果。
+
+仍可能产生相关结果或 callback 时，MUST 保持结果路径、必要 custody 和持续承担者，或证明精确剩余工作已由有权限、custody 和执行条件的承担者实际接收。
+
+本地结果通道被确证不再可用时，MUST 分别记录远程终结知识、本地接收可能性、外部实际效果不确定性及剩余义务。超时、暂时断连或未收到通知 MUST NOT 单独证明通道永久不可用。
+
+本地不再可能接收结果 MUST NOT 被表述为远程执行已终结，也 MUST NOT 证明原操作无效果。失去通道后的证据保留、状态确认及对账义务 MUST 仍有明确持续承担者。
+
+无剩余执行、接收、清理或证据依赖的本地资源 MAY 依法释放。远程内部执行 UNKNOWN 本身 MUST NOT 要求保留无必要的 Coordinator 或 Runtime 对象。
+
+Accepted、Registered、Execution Started、Cancellation Requested、Execution Terminated、Result Received、Result Reconciled、Cleanup Complete、Responsibility Released MUST 分别取证，无须统一枚举或严格串行状态机。
+
+取消、超时、completion snapshot、Future.done、Runtime.stop 和 executor shutdown MUST NOT 单独证明完整执行范围或责任结束。确证未启动且不会执行的段 MAY 按未执行证据处置。
+
+主 worker 终结 MUST NOT 单独证明 Timer、relay、callback、retry、派生或外部工作终结。执行段终结、Coordinator 委托完成、Session 业务释放 MUST 分别判断。
+
+迟到结果 MUST 关联原任务和原 Session。结果接收 MUST NOT 单独证明对账，MUST NOT 授予世界或 Memory 写权，MUST NOT 恢复过期 permit。
+
+适用 E、每个独立 C、身份、顺序及捕获时 traceback MUST 保留；传播优先级仍按既有合同。
+
+清理 MUST 由有相应权限者实施。已完成、失败、未执行及依赖阻塞项 MUST 分别可检索。一次失败 MUST NOT 使其他步骤被视为完成。
+
+后续处置 MUST 依据权限及实际效果，不重复已完成破坏性效果，不对 UNKNOWN 盲目重做。尚未发生的必要步骤只可在原或独立批准权限内继续。
+
+Coordinator 仅在以下条件全部满足时 MAY 报告本范围委托完成：
+
+- 本地受托段已终结或有确切未执行证据；
+- 外部工作及精确剩余跟踪、接收、清理和报告义务已闭合，或已被合格持续承担者实际接收；
+- 结果、失败、必要证据和未决实际效果已被持续保管；
+- Coordinator 自身资源及证据义务已闭合或合法移交。
+
+上述完成 MUST NOT 在远程仍不确定时被报告为远程执行已终结。发送通知或留下不可履责的引用 MUST NOT 代替接收证据。
+
+#### N1 — Original Session Residual Obligation Discovery
+
+Coordinator 完成前，原 Session 或代表其履责的合法授权持续角色 MUST 能实际发现和取得每项残留义务及必要证据。
+
+每项残留义务 MUST 分别识别：
+
+1. 原始逻辑 Owner。
+2. 当前持续承担者及其明确承担的义务范围。
+3. 当前 Evidence Custodian。
+4. 适用时的 Authorized Executor。
+5. 适用授权及执行条件。
+6. 结果及证据的发现、取得路径。
+7. 完成、合法转移或释放的判据。
+
+相关证据 MUST 保留适用的原业务 Session、任务、请求及尝试、已知外部操作身份、Runtime、generation、Timeline、已知效果、远程终结知识、本地结果通道状态、收果状态、E/C、失败和捕获时 traceback，以及剩余执行、清理、业务对账和精确操作／提交维度的 UNKNOWN。
+
+未知字段 MUST 保持未知，MUST NOT 合成值补齐。
+
+独立 Evidence Custodian MAY 在合法授权范围内保存并提供证据。原 Session 的逻辑身份及其责任链 MUST 保持可发现，原 Session 或代表其履责的合法角色 MUST 有实际可用的授权和路径取得相关事项。
+
+物理 Session 已关闭或释放时，MUST 仍有代表原逻辑 Session 履责的合法持续路径。Evidence Custodian 的存在 MUST NOT 单独证明剩余执行、清理或对账义务已被承担。
+
+通知、不透明引用、已丢弃 Future、不可访问 History、失效 callback 引用、holder 的存在声明，以及缺少原任务或 Timeline 关联的记录，MUST NOT 单独构成实际可发现、可取得或持续承担的证明。
+
+证据检索 MUST NOT 激活旧 Runtime、恢复过期 permit 或授予世界写入、Memory 写入、业务裁定及破坏性清理权限。
+
+#### N2 — Return Handoff and Responsibility Continuity
+
+Coordinator MUST NOT 报告委托完成，除非：
+
+1. 自身受托执行义务已经闭合或得到精确处置。
+2. 每项仍相关的结果路径有合法、明确的持续承担者。
+3. 原 Session 或其合法代表实际能够取得残留义务及必要证据。
+4. 每项剩余执行、结果接收、清理、报告及业务对账义务都有明确、持续的承担者。
+5. Evidence Custodian、Authorized Executor 及其权限和履责条件分别明确。
+6. 没有必要执行、清理或对账依赖被静默遗弃。
+7. 如发生真正法律 Owner 变化，已满足 C03 的整组接收及唯一提交点要求。
+
+这属于原业务责任链内部回交时，MUST NOT 单独构成 C03。普通委托、证据 custody 改变和内部回交 MUST NOT 被自动视为法律移责；真实换 Owner 仍 MUST 满足 C03。
+
+原 Session 继续承担已接纳业务的逻辑问责。持续承担者在明确委托范围内确保相应义务后续处置，MUST NOT 被默认为新的法律 Owner。Evidence Custodian MUST NOT 因保管证据自动取得剩余义务、业务 Ownership、裁定权或写入权。
+
+没有合法的新承担者时，原逻辑 Owner MUST 按 K3 被明确识别为该项残留义务的当前持续承担者，Coordinator MUST 保留自身尚未闭合的委托义务。任何层 MUST NOT 以通知、引用或状态标记宣称这些义务已经完成。
+
+原 Session 无法通过授权持续路径发现、取得并组织处置残留事项时，Coordinator MUST NOT 丢弃未完逻辑义务后报告完成。物理对象释放前 MUST 已有合法、实际可用且可发现的持续履责路径。
+
+无剩余实际执行、结果接收、清理或其他资源依赖的 Coordinator／Runtime 物理资源 MAY 依法释放，但逻辑义务、承担者、证据和发现路径 MUST 持续存在。远程 UNKNOWN 本身 MUST NOT 强制永久保留无必要资源。
+
+Coordinator 自身委托完成、原 Session 业务对账完成、Cleanup Complete 和 Responsibility Released MUST 分别判断，MUST NOT 相互推导。
+
+Coordinator 完成 MUST NOT 被报告为远程执行已终结，也 MUST NOT 释放 Session 未完业务对账。已知效果和 UNKNOWN 继续按原操作、提交维度和 Timeline 保留。
+
+#### Layered Release and Recovery
+
+在同一业务 Owner 内移交受托工作或证据 custody 不自动构成 C03；真实更换法律 Owner 仍 MUST 满足 C03。无合格接收者时，未完委托义务 MUST 保留原持续承载。
+
+领域结果 UNKNOWN 时，Coordinator 在满足自身全部条件后 MAY 完成委托，但 MUST NOT 宣告 Session 对账结束。Session MUST 保留原业务对账。
+
+Session 的业务责任（而非 Session 物理运行对象）仅在全部业务子义务、结果、清理、对账及其承担的派发依赖均已终结或依法转移后，MAY 被报告为 Responsibility Released。
+
+Session 物理对象 MAY 按 K3 的规定释放：其自身运行依赖、执行及资源处置义务已经闭合；每项仍未终结的逻辑义务均有合法、明确、实际可用且可发现的持续承担者，必要证据具有可用的 custody 和发现路径。
+
+物理 Session 对象释放 MUST NOT 被解释为业务责任释放、UNKNOWN 消除或 C03 责任转移。
+
+Gateway 和 Application Root MUST 分别核验自身义务，MUST NOT 由下层完成自动推导释放。
+
+UNKNOWN MUST 绑定原操作、提交维度和 Timeline，MUST NOT 转为 NOT COMMITTED、假定成功或失败。已知效果 MUST 保留。
+
+进程崩溃时，仅适用现有 checkpoint、持久化证据及恢复保证。MUST NOT 承诺所有在途请求、Future、外部作业或逻辑义务均能跨进程恢复。恢复缺失 MUST NOT 被当作原效果未发生；新资格 MUST NOT 授权盲目 Replay。
+
+Cleanup Complete 仅证明适用清理义务终结或合法转移。Responsibility Released 还 MUST 覆盖该主体其他明确义务。
+
+Close Requested、Drain Started、Drain Complete、Cleanup Complete、Responsibility Released MUST 独立取证；Cleanup MAY 在权限和依赖允许时与 Drain 并行。
+
+<a id="v211-responsibility-inventory"></a>
+### R01–R15 — 原始责任范围与能力证据基线
+
+以下编号和范围保持原定义，不授予新实现权限。
+
+| ID | 责任模块 | 核心范围 |
+|---|---|---|
+| R01 | Application Lifecycle | 应用寿命、Root、正常退出、必要派发 |
+| R02 | Creation | New World、Restore、CreationAttempt、创建责任连续性 |
+| R03 | Activation & Publication | Stage、验证、激活、替换、Slot 发布 |
+| R04 | Session | Session 运行、业务接纳、未采用结果、业务责任 |
+| R05 | Async Tasks | worker、timer、relay、callback、派生工作 |
+| R06 | Delayed Events | 延迟事件入队、到期交付、正式处置 |
+| R07 | Shared Jobs | 模型预热、共享 Future、daemon worker、provider 请求 |
+| R08 | Execution Facilities | executor、共享设施、Qt 派发及设施寿命 |
+| R09 | NPC Decision | Context、候选生成、认知裁定、选择、拒绝、弃权 |
+| R10 | Action & Experience | Action Attempt、Resolution、世界效果、经验交接 |
+| R11 | Memory Query | owner-scoped 查询、网络/图检索、异步结果 |
+| R12 | Short-term Memory | 短期经验形成、更新、过滤上下文 |
+| R13 | Long-term Memory | Proposal、裁定、正式写入、持久化 |
+| R14 | Acceptance | 整组 Acceptance、授权、责任移交、异常对账 |
+| R15 | Recovery & History UNKNOWN | Checkpoint、恢复、Timeline 关联、历史 UNKNOWN |
+
+以下是原始十四阶段能力审计矩阵，保留已经批准的 R04 Acquisition = C 修正。P 为局部源码能力，M 为所审路径明确缺口，C 为规范或设计要求，U 为证据不足，— 为该审计维度不适用。它是历史能力证据基线，不是实现完成声明；后续审计应另行注明新证据，不得将局部 P 解读为完整责任闭合。
+
+| ID | Acquisition | Custody | Registration | Delegation | Execution | Receipt | Adjudication | Commit | Failure | Cancellation | Cleanup | Reconciliation | Release | Recovery |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| R01 | P | P | U | P | P | P | U | — | U | — | P | C | M | U |
+| R02 | M | P | M | P | P | P | P | P | M | P | P | C | M | P |
+| R03 | P | P | P | P | P | P | P | P | P | U | P | P | P | P |
+| R04 | C | P | P | P | P | P | P | C | M | P | P | C | M | P |
+| R05 | P | P | P | P | P | P | P | P | P | P | P | U | M | P |
+| R06 | P | P | P | P | P | P | P | P | U | U | U | C | U | U |
+| R07 | P | P | P | P | P | P | P | — | P | U | U | U | M | — |
+| R08 | P | P | U | P | P | P | U | — | U | P | P | U | M | — |
+| R09 | P | P | P | P | P | P | P | — | P | U | U | U | U | P |
+| R10 | P | P | P | P | P | P | P | P | P | U | U | P | U | P |
+| R11 | P | P | P | P | P | P | P | — | P | U | U | U | U | P |
+| R12 | P | P | U | P | P | P | P | P | U | U | U | U | U | P |
+| R13 | P | P | P | P | P | P | P | P | P | U | U | P | U | P |
+| R14 | C | C | U | C | U | U | C | C | C | C | C | C | M | C |
+| R15 | P | P | P | P | P | P | P | P | P | U | P | P | U | P |
+
+<a id="v211-adversarial-specifications"></a>
+### Sixteen original adversarial acceptance specifications
+
+以下保留原始 ID、场景和 invariant；它们是验收规范，不是现有测试全部存在或已经执行通过的声明。扩展测试不得弱化这些 invariant。
+
+| # | Scenario | Required invariant |
+|---|---|---|
+| 1 | Worker blocked in provider; Session closes; worker returns late | Original Session remains discoverable; late result belongs to original task; close does not release responsibility |
+| 2 | Worker blocked; cancellation accepted | Cancellation request and actual worker execution remain distinguishable |
+| 3 | Timer callback races with worker and close | All effects remain associated; no duplicate termination; callback exit is evidenced |
+| 4 | Completion Future finishes before worker finally | Future completion does not imply actual execution termination |
+| 5 | Relay fires after Session becomes inactive | Relay and result remain associated with original business parent |
+| 6 | Managed callback fails after main worker completion | Callback failure and traceback remain discoverable; main worker completion does not hide it |
+| 7 | Cleanup A succeeds; cleanup B fails | Preserve A success, B failure and remaining unexecuted steps |
+| 8 | Close repeated after partial cleanup | Do not repeat destructive operations; remaining authorized work remains discoverable |
+| 9 | Two Sessions have independent blocked tasks and close independently | No task, permit, cleanup or result cross-contamination |
+| 10 | Runtime replaced or frozen while old worker attempts write | Reject stale write without losing original task obligations |
+| 11 | Executor submission fails after registration | Registration, permit, Timer and work receive precise disposition |
+| 12 | Timer startup fails after registration | No orphaned accepted task; non-submission and cleanup evidence preserved |
+| 13 | BaseException injected at worker, submission or cleanup boundary | Original E and each C remain associated; outstanding work remains discoverable |
+| 14 | Old task returns after a new Session becomes active | Result belongs exclusively to old Session; no new History contamination |
+| 15 | Main task derives two managed execution segments; one completes late or fails | Independent segment association; main completion cannot release the task prematurely |
+| 16 | Result received but reconciliation repeatedly fails | Preserve known effects, UNKNOWN and identity; prohibit blind replay and premature release |
+
 ## C-Extensible V1 — internal failure aggregation
 
 `runtime.failure_aggregate` provides frozen `FailureEntry` associations (caller
