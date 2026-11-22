@@ -132,6 +132,130 @@ Session MUST 对其已接纳业务、委托工作、结果及未完业务义务�
 
 Gateway 关闭或物理对象释放 MUST NOT 结束未闭合 R02。其身份、义务、资源及证据 MUST 按 K3 持续承载。Session 关闭或 inactive MUST NOT 解除原已接纳业务义务。各层分别取证，MUST NOT 含糊报告 Gateway 全部责任已转给 Session。
 
+#### R02-P01 — Pre-Host No-Effect Cancellation
+
+**Approval status: HUMAN APPROVED — NORMATIVE AMENDMENT AUTHORIZED.**
+
+This section defines the narrowly scoped responsibility-conclusion conditions for an R02 CreationAttempt whose submitted callable is proven never to have executed.
+
+It does not define the full R02 creation lifecycle.
+
+##### P01.1 — Scope and Limited Conclusion Authority
+
+R02-P01 applies only to an exact CreationAttempt for which the actual Executor submission returned an identifiable Future, that exact Future was confirmed cancelled before the original callable entered execution, and the Attempt produced no Host-level, domain-level, persistent creation, or external creation effects.
+
+No-Effect does not mean that Attempt registration, Future creation, Executor submission, queue insertion, local readiness association, or local observation never occurred.
+
+These governance and execution-infrastructure effects MUST be preserved, accounted for, and reconciled.
+
+The original Gateway/R02 Owner MAY formally conclude its responsibility for the exact Attempt after all evidence, reconciliation, and outstanding-obligation conditions defined in this section are satisfied.
+
+The conclusion MUST be limited to the exact Attempt, its original Owner, the obligations actually undertaken, and its supporting evidence.
+
+This authority MUST NOT grant a new Owner, general responsibility transfer, R03 retirement or Slot withdrawal authority, R07 Shared Job termination authority, R08 Facility shutdown authority, authority over other Attempts, or Gateway-wide release authority.
+
+An empty blocker list, Future cancellation, local reference deletion, collection removal, or successful Gateway.close MUST NOT independently establish formal responsibility conclusion.
+
+##### P01.2 — Unique Conclusion and Verifiable Ordering
+
+Each exact CreationAttempt MUST have at most one effective formal R02-P01 responsibility conclusion.
+
+Duplicate conclusion requests MUST NOT produce duplicate release effects.
+
+Concurrent conclusion requests for the same Attempt MUST produce one consistent effective conclusion.
+
+The conclusion MUST be associated with the exact Attempt, original Owner, and the complete evidence on which it is based.
+
+Its formation MUST have a verifiable ordering boundary covering relevant cancellation, observation, evidence recording, and outstanding-obligation conditions.
+
+The ordering requirement is limited to the exact Attempt's R02-P01 conclusion.
+
+It MUST NOT establish cross-Store global ordering, cross-Attempt global linearization, a universal transaction boundary, or resolve J Linearization.
+
+The conclusion MUST NOT rely on incomplete, stale, or superseded evidence as though it represented complete reconciliation.
+
+This section does not prescribe a lock, compare-and-swap operation, transaction, API, or universal state machine.
+
+Historical conclusion integrity and later contradictory evidence are governed by P01.5.
+
+##### P01.3 — Non-Executable Executor Queue Residuals
+
+An Executor WorkItem MAY remain physically present after R02-P01 conclusion if all of the following conditions are satisfied:
+
+1. Its relationship to the exact Future is established.
+2. The original callable is proven unable to execute.
+3. The residual cannot produce the creation effects excluded by this candidate.
+4. Its actual custody and remaining responsibility are explicitly and legitimately accounted for under existing responsibility contracts.
+5. No outstanding obligation remains with the Attempt.
+
+Shared Executor usage, physical queue presence, or local bookkeeping MUST NOT independently establish responsibility transfer to R08.
+
+If residual custody or responsibility remains unknown or unassigned, the Attempt MUST remain open.
+
+Callable non-execution, physical queue removal, worker-thread termination, and Facility lifecycle termination MUST be assessed separately.
+
+This section does not prescribe a physical garbage-collection deadline.
+
+##### P01.4 — Required Observer Closure
+
+Required Observer closure MUST establish:
+
+1. The exact Future identity.
+2. Successful completion of the required observation body.
+3. Successful recording of all required evidence.
+4. Absence of unfinished reentrant observation.
+5. Absence of relevant outstanding callbacks capable of changing the evidence supporting the conclusion.
+
+Observation failure MUST remain explicitly represented as failure or UNKNOWN.
+
+A generic `callback_finished` flag, execution of a `finally` block, `Future.done()`, or callback invocation return MUST NOT independently establish successful Observer closure.
+
+Cancellation, callback execution, cancellation-result recording, and Observer registration MUST be evaluated using the actual ordering semantics of the applicable environment.
+
+A fixed ordering MUST NOT be assumed.
+
+Repeated observation MUST NOT cause conflicting evidence, duplicate release effects, or omission of outstanding observation obligations.
+
+##### P01.5 — Historical Conclusion and Contradictory Evidence
+
+A formal conclusion and its supporting evidence MUST be preserved as historical facts under the existing evidence-recording and persistence contracts.
+
+Later contradictory evidence MUST be appended or associated through an auditable relationship.
+
+It MUST NOT silently overwrite the original conclusion or its supporting evidence.
+
+When contradictory evidence is discovered, the current validity of the conclusion MUST be reassessed through the applicable authorized reconciliation or review process.
+
+The historical conclusion, original evidence, subsequent evidence, current validity assessment, and outstanding obligations MUST remain distinguishable.
+
+Later evidence MUST NOT automatically trigger original-work re-execution, restore historical permits, clear UNKNOWN, or grant new domain disposition authority.
+
+A historical conclusion MUST NOT be treated as immune to contradictory evidence, nor as automatically rolled back.
+
+This section does not establish a new evidence-retention period, cross-process persistence guarantee, unfinished-checkpoint recovery guarantee, or universal review mechanism.
+
+##### P01.6 — Environment-Bound Implementation Acceptance Evidence
+
+P01 implementation acceptance MUST record the actual Python interpreter version, Executor implementation and type, and the Future cancellation, execution-start, and callback execution/ordering semantics relied upon by the implementation.
+
+Where applicable, acceptance MUST verify `set_running_or_notify_cancel` behavior.
+
+Acceptance MUST establish how these semantics support exact submission identity, confirmed cancellation, original callable non-entry, and complete required Observer closure.
+
+For every environment combination claimed as supported, the relevant semantics MUST be independently verified.
+
+The acceptance record MUST identify:
+
+- Operating system.
+- Python interpreter version.
+- Executor implementation.
+- Verification evidence.
+- Unverified environments.
+
+Evidence from one environment MUST NOT substitute for evidence from an unverified environment.
+
+This section MUST NOT change the project's Python support policy solely to accommodate P01.
+
 ### K7 — Delegated Local and External Execution, Reconciliation, Cleanup and Release
 
 Session MUST 对按 K4 接纳的业务任务持续问责。Coordinator MUST 对其明确接受的精确委托执行范围持续履责，包括登记、执行关联、跟踪、证据、失败、清理、报告和完成核验。
