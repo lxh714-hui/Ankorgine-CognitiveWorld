@@ -1071,6 +1071,198 @@ Existing P01.5 and GC-4 conditions, including the strict alternative Facility-te
 
 Application Exit sufficient conditions, unresolved shared Executor and R07 responsibilities, C01–C06 source limitations, and unsupported cross-process Attempt-history recovery remain unresolved. Missing evidence after restart MUST NOT be interpreted as proof that the original work or effects never occurred.
 
+<!-- Non-normative provenance: Candidate ID: H12-H14-NC-01; Version: v1.1; Normative semantics: Human approved; Implementation conformance: Not verified. -->
+
+## Scope and Non-Authorization
+
+This candidate specifies the approved semantic boundaries for Local Subscription Detachment and limited two-phase shutdown.
+
+It supplements, and MUST NOT override or weaken, K3/K4/K7, N1/N2, Layered Release, B2.5, B3.6–B3.9, GC-6, P01, L3, and the applicable existing human decisions.
+
+It does not prescribe an API, enum, state machine, data structure, Store, transaction, or implementation mechanism. Its phases describe semantic obligations, not mandatory implementation states or a claim that the current implementation satisfies them.
+
+This candidate grants no new Owner Transfer, Business Acceptance, cancellation, Provider termination, Shared Job termination, Facility disposal, or general N5 authority.
+
+## H12 — Local Detachment and Evidence Boundaries
+
+### H12.1 — Three Distinct Semantic Layers
+
+Local Subscription Detachment, Resource Disposal, and Responsibility Release MUST be assessed separately.
+
+Local Subscription Detachment establishes only the actual local relationship effect within its exact, identified scope.
+
+Resource Disposal requires the authority, actual result evidence, and applicable dependency conditions of the exact resource operation.
+
+Responsibility Release requires the independently applicable responsibility-closure contract.
+
+Evidence at one layer MUST NOT automatically establish completion or authority at another layer.
+
+### H12.2 — Limited Meaning of Local Detach
+
+Local Detach MUST NOT, by itself, establish Future cancellation, Provider termination, Shared Job termination, or completion of resource disposal.
+
+It MUST NOT, by itself, establish release of Attempt, R02, R07, Session, or Facility responsibility.
+
+Local Subscription Detachment MUST NOT terminate another consumer’s work or release a shared Facility’s responsibility. Resource Disposal MUST NOT be interpreted as converting a shared Executor into a dedicated Creation Facility.
+
+Active Lease protection and unresolved resource dependencies MUST remain subject to their own applicable contracts.
+
+The prohibition on relabeling a shared Executor as a dedicated Creation Facility applies to every Attempt-local disposition, including Local Subscription Detachment and Resource Disposal.
+
+### H12.3 — Identity Is Not Authority
+
+Object identity, relationship membership, possession of a Subscription or Attempt reference, and a successful identity match MUST NOT independently establish operation authority.
+
+An ordinary View retains only its existing authority to manage local relationships within the scope legitimately assigned to it.
+
+That ordinary authority MUST NOT be generalized into exact Attempt disposal, bulk Attempt Subscription disposal, general N5 authority, or explicit rebind authority.
+
+The name or successful execution of an existing method MUST NOT supply missing authorization.
+
+### H12.4 — Meaning of Historical Disposal Evidence
+
+The presence of `disposal_confirmed` together with `subscription_detached_only` MUST NOT be treated as proof that lawful resource disposal or Responsibility Release has been established.
+
+Such historical evidence MUST remain preserved with its original identity, content, and scope. It MUST NOT be deleted, rewritten, or silently upgraded to create an apparently consistent or authorized history.
+
+Any later assessment MUST distinguish the observed local effect, its authorization status, the completeness of its evidence, and any remaining obligation.
+
+Independent authority and result evidence required by the applicable resource or responsibility contract remain necessary.
+
+### H12.5 — Partial Effects and Evidence Failure
+
+If local detachment occurs before a subsequent evidence-recording or processing failure, the actual effect, original failure, available evidence, and unfinished work MUST remain distinguishable.
+
+Where multiple Subscriptions are processed, completed, failed, unexecuted, and unresolved portions MUST NOT be collapsed into a single unqualified completion result.
+
+A failure MUST NOT be interpreted as proof that no effect occurred. A detached flag or returned call MUST NOT conceal missing or incomplete responsibility evidence.
+
+Historical partial failure MUST NOT trigger automatic rollback, automatic completion of missing records, automatic relationship repair, or a presumption of complete success.
+
+### H12.6 — Repeated Detach and Close
+
+Repeated detach or close MUST NOT, by itself, be treated as proof that historical evidence has been reconciled.
+
+Skipping an already detached item MUST NOT be treated as proof that all evidence required for the earlier effect was successfully recorded.
+
+Re-observation, evidence reconciliation, and any remaining effectful action MUST remain separate. Any remaining action requires its own applicable existing authorization, current qualification, exact target identity, dependency assessment, and continuation eligibility.
+
+Observation MUST NOT revive a detached relationship or implicitly establish a new association, adoption, or rebind.
+
+## H14 — Limited Two-Phase Shutdown
+
+### H14.1 — Phase 1: Shutdown Initiation
+
+When shutdown is initiated through an applicable existing authorized entry path, the existing component responsible for ordinary business admission MUST stop admitting new ordinary business within that scope.
+
+The original responsibility attribution, necessary evidence, and required result and custody paths MUST remain preserved.
+
+Actual shutdown and close effects MUST be recorded and distinguished from requested, unfinished, failed, and unresolved actions.
+
+Shutdown initiation or partial closure MUST NOT be represented as complete Shutdown or Responsibility Release.
+
+Shutdown initiation MUST NOT automatically transfer an Owner.
+
+### H14.2 — Pre-Final-Closure Checks
+
+Non-destructive eligibility checks MAY be used before final closure within their existing authority.
+
+Such checks MUST NOT be made a prerequisite that prevents stopping new ordinary business admission.
+
+A readiness check, empty blocker list, empty collection, completed Future, returned close call, or shutdown invocation MUST NOT independently establish complete Application Exit eligibility.
+
+### H14.3 — Phase 2: Pending and Restricted Observation
+
+While shutdown remains Pending, ordinary business MUST NOT resume.
+
+Limited status observation MAY proceed only within existing observation authority. Evidence reconciliation MAY proceed only to the extent that the applicable existing contracts already authorize the relevant actor and operation. This candidate MUST NOT be interpreted as granting authority to create, modify, append, repair, or supplement evidence. Pending status MUST NOT itself establish authority for evidence reconciliation. Read-only re-observation MUST remain distinct from any separately authorized recording, reconciliation, or effectful continuation.
+
+Observation permission MUST NOT become permission to replay close, detach, cancellation, shutdown, or other effectful operations.
+
+Required dispatch, result-reception, evidence, and custody dependencies MUST remain available to the extent required by the outstanding obligations and their existing contracts.
+
+### H14.4 — Continuing Responsibility During Pending
+
+Each outstanding obligation MUST retain its original logical Owner identity and MUST remain separately associated with its current continuing bearer, its necessary evidence custody and associated Evidence Custodian, and any applicable Authorized Executor.
+
+Each association MUST identify the exact obligation scope, applicable authorization and execution conditions, result and evidence discovery path, and criteria for completion, lawful transfer, or release, in accordance with the applicable existing contracts, including K3, N1, and N2 where applicable.
+
+Where no lawful new bearer exists, the original logical Owner MUST be explicitly identified as the current continuing bearer. An Evidence Custodian or Coordinator MUST NOT be presumed to be a new business Owner.
+
+The identity, scope, and authority of each role MUST be determined only according to the roles and authority already established by the applicable existing contracts.
+
+The original Owner MUST continue to bear responsibility that has not been lawfully released under the applicable existing contracts.
+
+Application or other component custody of a Gateway, Attempt, result, or evidence MUST NOT independently transfer responsibility or supply missing execution authority.
+
+Without a qualified lawful continuation or receiving path, the affected obligation and shutdown assessment MUST remain Pending or Unresolved.
+
+Retaining a reference alone MUST NOT be presented as proof of a usable continuation path.
+
+### H14.5 — Later Evidence and Historical Failure
+
+Historical failures, their identities, ordering, captured traceback associations, and actual partial effects MUST remain preserved.
+
+The existence of a historical failure MUST NOT, by itself, permanently prevent re-observation or consideration of later lawfully produced completion or reconciliation evidence.
+
+Later evidence MUST remain traceably associated with the original operation and relevant prior evidence under the existing evidence contracts. It MUST NOT silently replace or erase the historical failure.
+
+New evidence MUST NOT automatically discharge an unresolved obligation, clear UNKNOWN, restore execution qualification, or grant new execution, disposal, or responsibility-transfer authority.
+
+### H14.6 — Remaining Authorized Action
+
+An unfinished action MAY proceed only when its existing authorization and current qualification are established, together with its exact target, responsibility scope, dependencies, actual prior effects, and applicable continuation or retry eligibility.
+
+Re-observation of later evidence is not authorization to replay a failed shutdown operation.
+
+Repeated shutdown requests MUST NOT automatically repeat the complete close sequence or repeat confirmed completed destructive effects.
+
+If the lawful continuation path or required evidence cannot be established, the affected scope MUST remain Pending or Unresolved. Completion MUST NOT be fabricated to permit exit.
+
+### H14.7 — Independent Closure and Release Conditions
+
+Local detachment, Session close, Gateway close, Future cancellation, callback completion, Executor shutdown, worker termination, resource disposal, Facility capacity release, Formal Attempt Conclusion, and Application Exit MUST remain distinct unless an applicable existing contract explicitly establishes a narrower equivalence.
+
+Where applicable, P01, GC-4, GC-6, and their independent evidence and eligibility conditions MUST continue to be satisfied. Pending status does not provide an exemption from those conditions.
+
+Shutdown failure alone proves neither termination nor non-termination.
+
+Necessary resources MUST remain available while their actual dependencies require them. This candidate MUST NOT be used to require indefinite retention of unrelated resources whose own obligations and dependencies are lawfully closed under K3.
+
+### H14.8 — Final Closure
+
+Final closure MUST NOT be performed or reported until the complete applicable exit conditions and the required supporting evidence have been established.
+
+Partial closure, refusal of an exit request, retention of a window, or retention of a Gateway object MUST NOT be represented as proof either of normal business availability or of completed shutdown.
+
+This candidate does not establish a complete set of sufficient Application Exit conditions or resolve existing missing termination, custody, or recovery evidence.
+
+Where an applicable condition remains unproved, the affected exit decision MUST remain Pending or Unresolved. No new Owner, disposal permission, retry permission, or completion fact may be inferred to remove that limitation.
+
+## H12 × H14 — Cross-Boundary Invariant
+
+### X.1 — No Loss of Continuing Responsibility
+
+A partial H12 operation MUST NOT cause H14 to discard the sole legitimate bearer or required custody path for an outstanding obligation.
+
+If H12 changes a local relationship and a later evidence or close step fails, H14 MUST preserve the original responsibility identity, actual effects, failures, remaining obligations, and necessary discoverability.
+
+Partial shutdown MUST NOT be represented as complete shutdown.
+
+### X.2 — No Automatic Recovery Authority
+
+An H12 failure during shutdown MUST NOT automatically authorize a second detach, relationship reconstruction, resource disposal, complete close replay, or Owner Transfer.
+
+Later evidence may support an authorized reassessment; it does not supply missing action authority.
+
+### X.3 — Preserved Limits
+
+The phases and invariants above do not restore Running, implement H13, authorize N5 or A3, establish full R07 governance, or close C01–C06 or C03.
+
+They do not create a new guarantee for durable Attempt history, cross-process recovery, Provider cancellation, or arbitrary application-exit paths.
+
+All existing unresolved authority, provenance, lifecycle, and evidence limitations remain explicitly unresolved.
+
 ## C-Extensible V1 — internal failure aggregation
 
 `runtime.failure_aggregate` provides frozen `FailureEntry` associations (caller
