@@ -883,6 +883,194 @@ Close Requested、Drain Started、Drain Complete、Cleanup Complete、Responsibi
 | 15 | Main task derives two managed execution segments; one completes late or fails | Independent segment association; main completion cannot release the task prematurely |
 | 16 | Result received but reconciliation repeatedly fails | Preserve known effects, UNKNOWN and identity; prohibit blind replay and premature release |
 
+### B1 — Responsibility Completeness
+
+**B1.1 — Scope and authority**
+
+A responsibility-completeness claim MUST identify the exact CreationAttempt, original responsibility Owner, responsibility scope, applicable conclusion contract, and evidence on which the claim depends. Applicable Runtime, generation and Timeline associations MUST remain distinguishable where relevant.
+
+This section defines evidence requirements. It MUST NOT be used as an independent grant of formal-conclusion, Release, Shutdown, Cancellation, Business Acceptance or Owner Transfer authority. P01 and GC-2A retain their existing limited applicability.
+
+**B1.2 — Completeness is distinct from absence**
+
+“No known outstanding obligations” MUST remain distinguishable from “all applicable obligations have been accounted for and none remain unresolved.”
+
+An empty blocker list, empty collection, missing reference, completion flag, Future state, callable return, cleanup return or Gateway.close return MUST NOT independently establish responsibility completeness.
+
+**B1.3 — Responsibility-producing scope**
+
+The claim MUST account for all responsibility-producing paths within its stated scope, including applicable submission and ambiguous acceptance, callable execution, dynamically spawned work, callback registration and synchronous re-entry, completion observation, partial construction, external resource acquisition, publication, disposal, Runtime Lease dependencies, Warmup associations, external work and delegated obligations.
+
+A path not proven covered MUST be explicitly identified as unsupported or unresolved. Such identification MUST NOT remove an obligation already undertaken, conceal an actual effect, or narrow the claimed scope so as to evade existing responsibility.
+
+**B1.4 — Attribution before effects**
+
+Before an operation can produce responsibility-bearing side effects, a legitimate responsibility scope and continuing bearer MUST already cover that operation and its possible unfinished work. Newly acquired exact resources and actual effects MUST be associated with that scope in time to preserve partial-construction and failure custody.
+
+Registration, association or callback-registration failure MUST NOT be treated as proof that no work, resource or effect exists. Attribution MUST NOT substitute for the operation’s own authorization.
+
+**B1.5 — Dynamic work and callbacks**
+
+Dynamically created child work MUST be attributable to an existing legitimate responsibility scope before it can execute or produce relevant side effects. Callback registration MUST be accounted for as a potentially executing and reentrant operation; the design MUST NOT assume that callback execution begins only after registration returns.
+
+A required Observer’s closure MUST satisfy P01.4 where applicable. Execution of a finally block or recording a generic completion flag MUST NOT substitute for successful observation, successful evidence recording, and accounting for relevant unfinished or reentrant callbacks.
+
+**B1.6 — Submission ambiguity and shared dependencies**
+
+Submission initiated, acceptance confirmed, exact Future acquired, and submission outcome unknown MUST remain distinct. Absence of a returned or associated Future MUST NOT establish that submission did not occur.
+
+Shared Facility, Warmup Job, Subscription and Runtime Lease responsibilities MUST be assessed according to their actual contracts and dependencies. Use of a shared resource MUST NOT automatically assign its entire responsibility to the Attempt or transfer the Attempt’s responsibility to that resource’s holder. Shared Gateway Executor usage MUST NOT establish GC-3 dedicated-Facility qualification.
+
+**B1.7 — Completeness through conclusion formation**
+
+The completeness proof MUST remain applicable through the formal conclusion’s effective formation boundary.
+
+The effective formation boundary MUST be determined by the applicable existing conclusion contract, including P01.2 where applicable; this requirement MUST NOT establish a new global linearization point or imply a stronger ordering guarantee than that contract provides.
+
+There MUST be verifiable ordering between relevant admission, registration, in-flight construction and submission, callback registration and execution, evidence recording, and conclusion formation. Every relevant responsibility-producing operation MUST either be accounted for by that conclusion or be proven unable to add unaccounted obligations to its concluded scope.
+
+Necessary authorized continuation MUST remain covered by an explicitly identified, still-open responsibility or an already valid arrangement under existing contracts. It MUST NOT be left ownerless by the conclusion.
+
+Relevant new evidence or a scope change before effective formation MUST be incorporated and revalidated, or MUST prevent the conclusion from taking effect. Later evidence is handled under B3.
+
+This requirement is local to the applicable conclusion scope. It does not prescribe a new lock, global scheduler, global ordering service, transaction coordinator or cross-Store atomic transaction.
+
+**B1.8 — Failure to establish completeness**
+
+If the applicable responsibility-producing scope, attribution, ordering, residual accounting or required evidence cannot be established, completeness MUST NOT be claimed and the affected formal conclusion MUST remain blocked. Unknown facts MUST remain UNKNOWN under L3.
+
+Exclusions and independent responsibility boundaries MUST be supported by applicable existing contracts and evidence. Completeness, even when established, MUST NOT independently establish Formal Attempt Conclusion, Facility termination or Application Exit eligibility.
+
+### B2 — Obligation Aggregation
+
+**B2.1 — Three distinct levels**
+
+Individual Obligation facts, Attempt-level Aggregation, and Formal Attempt Conclusion MUST remain distinct.
+
+An obligation’s completion or disposition is evidence about its exact scope. Aggregation is a derived assessment of the covered obligations. Neither is, by itself, a Formal Attempt Conclusion or a grant of responsibility-release authority.
+
+**B2.2 — Per-obligation meaning**
+
+Each applicable obligation MUST be individually identifiable within the original Attempt’s responsibility and historical-custody boundary. Its factual state, supporting evidence, original Owner, current continuing bearer, relevant dependencies, applicable authority, completion or disposition result, and any relevant UNKNOWN or Review Hold MUST be distinguishable.
+
+Execution authority, evidence custody and continuing responsibility MUST NOT be inferred from one another. This requirement does not prescribe new API names, enums, database schemas or a parallel canonical Store.
+
+**B2.3 — Independent completion and dependency-sensitive assessment**
+
+Completion or lawful disposition of one obligation MUST NOT discharge another obligation. An unrelated unresolved obligation MUST NOT automatically convert a correctly completed obligation into an incomplete one.
+
+New evidence affecting a completed obligation’s own identity, dependencies or completion basis MUST be assessed under B3. The completed fact and any subsequent validity question MUST remain distinguishable.
+
+**B2.4 — Aggregate disposition**
+
+An Attempt-level assessment MUST preserve the individual facts and identify its exact coverage, relevant unresolved obligations and dependencies, and whether B1 completeness has been established. It MUST NOT replace mixed evidence with an unqualified success or completion label.
+
+A relevant UNKNOWN, unresolved Review Hold or unaccounted obligation MUST block a complete formal conclusion for the affected scope. Even if every known obligation appears completed, failure to establish completeness MUST prevent a complete Formal Attempt Conclusion.
+
+Historical failures and their evidence MUST remain preserved after their associated obligations have been lawfully reconciled. A past failure alone MUST NOT be treated as proof of a currently unresolved obligation, and deletion of the failure MUST NOT be used to establish reconciliation.
+
+**B2.5 — Shared Facilities and physical resources**
+
+The continued activity of an independently governed shared Facility MUST NOT, by itself, determine whether an Attempt-local obligation is complete or incomplete. Whether that local obligation is complete MUST be established from its own applicable contract, actual dependency boundary, remaining responsibility and continuing bearer.
+
+That local disposition MUST NOT terminate another consumer’s work, release the shared Facility’s responsibility, create a new handoff authorization, or relabel a shared Executor as a dedicated Creation Facility.
+
+Physical resource release, execution termination, evidence custody, business responsibility and Formal Attempt Conclusion MUST be assessed separately. Active Lease protection or an unresolved resource dependency MUST NOT be ignored merely because other obligations are completed.
+
+**B2.6 — Formal Attempt Conclusion**
+
+Formal Attempt Conclusion MUST additionally satisfy the exact applicable conclusion contract, completeness requirements, current evidence and verifiable formation boundary.
+
+Per-obligation completion MUST NOT be split into multiple Formal Attempt Conclusions to evade P01.2’s single effective conclusion requirement. Per-obligation completion MUST NOT be used to infer, fragment, or authorize a responsibility transfer. Any responsibility transfer MUST satisfy its own applicable, independently established authority and contract. Where that authority or contract remains unresolved, the transfer MUST remain unresolved.
+
+P01 and GC-2A MUST NOT be generalized into conclusion authority for normally executed, failed or partially constructed Attempts outside their approved scopes. Missing authority MUST remain unresolved rather than being supplied by aggregation.
+
+**B2.7 — History and exit relevance**
+
+The original Attempt identity, required evidence and formal-conclusion history MUST remain discoverable under existing custody and persistence contracts. Historical presence MUST NOT, by itself, mean that active responsibility remains; archival or collection removal MUST NOT, by itself, mean that responsibility has ended.
+
+Once an applicable formal conclusion is validly established and its required conditions remain satisfied, continued retention of its historical record MUST NOT by itself keep that exact concluded responsibility scope active. Outstanding outer obligations, required evidence custody and shared dependencies MUST continue to be assessed independently.
+
+No aggregate assessment or Attempt conclusion independently proves Application Exit eligibility. This section creates no new durable archival or cross-process Attempt-recovery guarantee.
+
+### B3 — Review & Recovery
+
+**B3.1 — Distinct facts and authority**
+
+Historical Conclusion, Current Conclusion Validity, Newly Observed Facts, Outstanding Obligations, and Subsequent Action Authority MUST remain distinguishable.
+
+A conclusion and its supporting evidence MUST be preserved under the existing historical-custody and persistence contracts. Subsequent evidence MUST be associated through an auditable relationship and MUST NOT silently replace the original conclusion or evidence.
+
+**B3.2 — Late evidence classification**
+
+Late callbacks and evidence MUST be assessed for exact identity, provenance, responsibility scope, relevant operation and Timeline associations, and their relationship to the conclusion’s premises.
+
+An exact duplicate with no new relevant fact MUST NOT cause duplicate conclusion, release or cleanup effects.
+
+Supplementary evidence that does not affect the conclusion’s premises MUST NOT automatically invalidate that conclusion.
+
+Evidence conflicting with the identity, execution, resource, dependency or completeness premises of a conclusion MUST prevent that questioned conclusion from continuing to serve as sufficient release or exit evidence pending applicable authorized review.
+
+Evidence with unknown provenance or attribution MUST remain explicitly unresolved where relevant. It MUST NOT be accepted as authoritative completion evidence or silently discarded merely because it cannot yet be attributed.
+
+**B3.3 — Meaning of Review Hold**
+
+Review Hold is an evidentiary and responsibility-review condition. It MUST NOT automatically revoke the historical conclusion, reset the entire Attempt to Active, reopen unaffected completed obligations, or restore any execution qualification.
+
+Review Hold MUST NOT grant cleanup, retry, Shutdown, Cancellation, Business Acceptance or Owner Transfer authority. It only prevents reliance on the questioned conclusion as sufficient release or exit evidence.
+
+The applicable authorized review process MUST determine current validity and any actual outstanding obligations. This section does not designate a universal reviewer or grant Gateway authority over every domain. If applicable review authority or required evidence is unavailable, the affected assessment MUST remain unresolved.
+
+**B3.4 — Existing and newly discovered obligations**
+
+A finding that an original obligation was not completed MUST preserve its original identity, evidence and applicable continuing responsibility; it MUST NOT automatically re-execute the work.
+
+Newly discovered actual effects or obligations MUST retain their relationship to the original facts and Attempt where applicable. Their legitimate responsibility scope and bearer MUST be established under existing contracts. A new ID, Runtime, Timeline, callback or record MUST NOT be used to erase the original ambiguity or evade responsibility.
+
+The discovery itself MUST NOT create a new Owner, retroactively authorize an action, or expand an existing bearer’s execution or destructive-disposal authority.
+
+**B3.5 — Four distinct recovery activities**
+
+Re-observation, Evidence Reconciliation, Remaining Authorized Action, and Re-execution MUST be assessed separately.
+
+Re-observation examines available facts and does not itself repeat the original effect. Evidence Reconciliation assesses those facts under applicable authority and does not itself grant action permission. A Remaining Authorized Action requires an independent demonstration that the exact action is still owed and permitted. Re-execution remains subject to the original operation’s applicable retry, effect and UNKNOWN restrictions.
+
+**B3.6 — Partial Close failure**
+
+Close Requested, each actual close or cleanup effect, failure, remaining obligation, and Close completion MUST remain distinguishable.
+
+Each Close or cleanup action MUST identify its exact target object, operation, responsibility scope and initiating request. A Qt window-close event, an application Quit request, Gateway.close, Facility shutdown and resource disposal MUST remain distinct unless an applicable existing contract explicitly establishes their equivalence.
+
+After partial failure, the original error, applicable cleanup failures, their identities, ordering and captured traceback associations, confirmed effects, unresolved effects and continuing bearers MUST remain preserved under existing contracts.
+
+A failed action’s actual effects MUST be assessed before further action. Failure MUST NOT mean “not executed,” and UNKNOWN MUST NOT be treated as permission to repeat an effect.
+
+**B3.7 — Continuation and repeated requests**
+
+A repeated Close or Quit request MAY trigger re-observation only within existing observation permissions. It MUST NOT automatically re-execute the complete Close sequence or repeat confirmed completed destructive effects.
+
+A remaining action MUST NOT proceed unless its exact scope, existing authorization, current execution qualification, resource identity, dependencies, actual prior effects, and applicable continuation or retry eligibility are established.
+
+A historical Close failure MUST NOT by itself permanently prohibit consuming later lawful completion or reconciliation evidence. This requirement does not authorize retry, require an unqualified action to run, or discharge an unresolved obligation.
+
+**B3.8 — Concurrent requests and exit boundaries**
+
+Concurrent Close and Quit requests MUST preserve a verifiable ordering for the applicable effects and decisions, prevent duplicate effectful continuation, and account for relevant work and evidence arising before effective release.
+
+These ordering requirements apply only within the Application instance and execution environment covered by the applicable existing contracts; they do not establish cross-process coordination or recovery guarantees.
+
+Qt Close, Quit and last-window-close handling MUST NOT derive Application Exit eligibility solely from local Attempt aggregation, an empty collection, or a returned Close call. Necessary dispatch and custody dependencies remain subject to K3, K7, N1, N2 and Layered Release.
+
+This section does not prescribe a new lock, Retry Framework, Facility manager or shutdown mechanism.
+
+**B3.9 — Preserved limits**
+
+No Review Hold, reconciliation or recovery under this section authorizes automatic rollback, blind replay, automatic cleanup, restoration of historical permits, or unapproved responsibility transfer.
+
+Existing P01.5 and GC-4 conditions, including the strict alternative Facility-termination evidence path, remain unchanged. Shutdown failure alone proves neither termination nor non-termination.
+
+Application Exit sufficient conditions, unresolved shared Executor and R07 responsibilities, C01–C06 source limitations, and unsupported cross-process Attempt-history recovery remain unresolved. Missing evidence after restart MUST NOT be interpreted as proof that the original work or effects never occurred.
+
 ## C-Extensible V1 — internal failure aggregation
 
 `runtime.failure_aggregate` provides frozen `FailureEntry` associations (caller
