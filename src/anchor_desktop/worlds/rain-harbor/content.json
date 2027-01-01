@@ -1,15 +1,130 @@
 {
-  "schema_version": 1,
+  "schema_version": 6,
   "content_type": "generation_proposal",
   "characters": [
-    {"template_id":"traveler","description":"灰域中的实验品","goal_descriptions":["了解灰域观测区"],"sensory_capabilities":["sight","hearing"],"physical_capabilities":["manual_manipulation","locomotion"]},
-    {"template_id":"observer","description":"灰域观测区值守者","goal_descriptions":["维护观测区"],"sensory_capabilities":["sight","hearing"],"physical_capabilities":["manual_manipulation","locomotion"]}
+    {
+      "template_id": "traveler",
+      "description": "灰域中的实验品",
+      "sensory_capabilities": [
+        "sight",
+        "hearing"
+      ],
+      "physical_capabilities": [
+        "manual_manipulation",
+        "locomotion"
+      ],
+      "goals": [
+        {
+          "local_id": "exploration",
+          "description": "了解灰域观测区"
+        }
+      ]
+    },
+    {
+      "template_id": "observer",
+      "description": "灰域观测区值守者",
+      "sensory_capabilities": [
+        "sight",
+        "hearing"
+      ],
+      "physical_capabilities": [
+        "manual_manipulation",
+        "locomotion"
+      ],
+      "goals": [
+        {
+          "local_id": "area-maintenance",
+          "description": "维护观测区"
+        }
+      ]
+    }
   ],
   "locations": [
-    {"template_id":"pier","description":"灰域观测区入口","mechanisms":[{"local_id":"station-door","kind":"door","destination_key":null,"initially_open":false,"initially_locked":false,"operable":true},{"local_id":"station-passage","kind":"passage","destination_key":"station","initially_open":false,"initially_locked":false,"operable":true}]},
-    {"template_id":"station","description":"灰域观测室","mechanisms":[]}
+    {
+      "template_id": "pier",
+      "description": "灰域观测区入口",
+      "mechanisms": [
+        {
+          "local_id": "station-door",
+          "kind": "door",
+          "destination_key": null,
+          "initially_open": false,
+          "initially_locked": false,
+          "operable": true,
+          "key_ref": null,
+          "interaction_policy": null,
+          "appearance_ref": null
+        },
+        {
+          "local_id": "station-passage",
+          "kind": "passage",
+          "destination_key": "station",
+          "initially_open": false,
+          "initially_locked": false,
+          "operable": true,
+          "key_ref": null,
+          "interaction_policy": null,
+          "appearance_ref": null
+        }
+      ],
+      "observation_zone": null
+    },
+    {
+      "template_id": "station",
+      "description": "灰域观测室",
+      "mechanisms": [],
+      "observation_zone": null
+    }
   ],
   "scenarios": [
-    {"template_id":"harbor-visit","description":"进入灰域观测区","locations":[["pier","pier"],["station","station"]],"characters":[["traveler","traveler","pier"],["observer","observer","pier"]],"entry_key":"pier","exit_keys":["station"],"event_seeds":[],"side_branch":false,"value_refs":[]}
-  ]
+    {
+      "template_id": "harbor-visit",
+      "description": "进入灰域观测区",
+      "locations": [
+        [
+          "pier",
+          "pier"
+        ],
+        [
+          "station",
+          "station"
+        ]
+      ],
+      "characters": [
+        [
+          "traveler",
+          "traveler",
+          "pier"
+        ],
+        [
+          "observer",
+          "observer",
+          "pier"
+        ]
+      ],
+      "entry_key": "pier",
+      "exit_keys": [
+        "station"
+      ],
+      "event_seeds": [],
+      "side_branch": false,
+      "value_refs": [],
+      "objects": [],
+      "physical_relations": [],
+      "physical_rules": [],
+      "duties": [
+        {
+          "local_id": "entrance-door-maintenance",
+          "assignee_ref": "observer",
+          "goal_ref": "area-maintenance",
+          "subject_ref": "pier/station-door",
+          "desired_state": {
+            "predicate": "door_open",
+            "value": false
+          }
+        }
+      ]
+    }
+  ],
+  "objects": []
 }

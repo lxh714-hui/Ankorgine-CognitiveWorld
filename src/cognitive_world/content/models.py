@@ -22,6 +22,7 @@ class CharacterTemplate:
     goal_descriptions: tuple[str, ...]
     sensory_capabilities: tuple[str, ...] = ()
     physical_capabilities: tuple[str, ...] = ()
+    goal_keys: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _id(self.template_id)
@@ -29,6 +30,12 @@ class CharacterTemplate:
         for values in (self.goal_descriptions, self.sensory_capabilities, self.physical_capabilities):
             if not isinstance(values, tuple):
                 raise TypeError("template collections must be immutable tuples")
+        if self.goal_keys:
+            if (type(self.goal_keys) is not tuple or len(self.goal_keys) != len(self.goal_descriptions)
+                    or len(set(self.goal_keys)) != len(self.goal_keys)):
+                raise ValueError("stable goals must have distinct keys")
+            for key in self.goal_keys:
+                _id(key)
         for value in self.goal_descriptions:
             _text(value)
         for value in (*self.sensory_capabilities, *self.physical_capabilities):
@@ -120,6 +127,45 @@ class EventSeed:
 
 
 @dataclass(frozen=True)
+class DoorDuty:
+    """Local content references only. This declaration cannot execute an action."""
+    local_id: str
+    assignee_ref: str
+    goal_ref: str
+    location_ref: str
+    mechanism_ref: str
+
+    def __post_init__(self):
+        for key in (self.local_id, self.assignee_ref, self.goal_ref, self.location_ref, self.mechanism_ref):
+            _id(key)
+
+
+@dataclass(frozen=True)
+class KeepClosed:
+    """Immutable initialization fact. Execution permits never survive a restore."""
+    world_id: str
+    instance_id: str
+    template_id: str
+    duty_id: str
+    agent_id: str
+    character_id: str
+    goal_id: str
+    door_id: str
+    version: int = 1
+
+    @property
+    def evidence_tag(self):
+        from hashlib import sha256
+        import json
+        from dataclasses import astuple
+        return "duty:" + sha256(json.dumps(astuple(self)).encode()).hexdigest()
+
+    @property
+    def key(self):
+        return f"keep-closed:{self.world_id}:{self.instance_id}:{self.duty_id}"
+
+
+@dataclass(frozen=True)
 class ScenarioTemplate:
     template_id: str
     description: str
@@ -133,11 +179,14 @@ class ScenarioTemplate:
     objects: tuple[tuple[str, str, str, str | None], ...] = ()
     physical_relations: tuple = ()
     physical_rules: tuple = ()
+    duties: tuple[DoorDuty, ...] = ()
 
     def __post_init__(self) -> None:
         _id(self.template_id)
         _text(self.description)
         _id(self.entry_key)
+        if type(self.duties) is not tuple or any(type(d) is not DoorDuty for d in self.duties):
+            raise TypeError("invalid scenario duties")
         if type(self.side_branch) is not bool:
             raise TypeError("side_branch must be bool")
         for values in (self.locations, self.characters, self.exit_keys, self.event_seeds, self.value_refs, self.objects, self.physical_relations, self.physical_rules):

@@ -1,6 +1,8 @@
 """Orchestrate the Attempt resolution and Event creation boundaries."""
 
 from dataclasses import dataclass, field
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from cognitive_world.core.event import Event
 from cognitive_world.decision.attempt import Attempt
@@ -11,6 +13,43 @@ from cognitive_world.core.world_state import WorldState
 from cognitive_world.runtime.clock import SimulationTime
 from cognitive_world.event.history import EventHistory
 from cognitive_world.safety.governance import SafetyInput, UniversalSafetyGovernance
+
+
+_active_choice = ContextVar("active_maintenance_choice", default=None)
+_active_close = ContextVar("active_maintenance_attempt", default=None)
+
+
+@contextmanager
+def _maintenance_turn(policy):
+    token = _active_choice.set(policy)
+    try:
+        yield
+    finally:
+        policy.closing_proposal = None
+        _active_choice.reset(token)
+
+
+def _close_duty(attempt):
+    active = _active_close.get()
+    return active[1] if active is not None and active[0] is attempt else None
+
+
+def _consume_close(flow, proposal, attempt):
+    from cognitive_world.player.task_context import active_player_task
+    from cognitive_world.decision.autonomous import _CLOSE
+    if attempt.metadata.get("candidate_source") != _CLOSE:
+        return None
+    policy = _active_choice.get()
+    if (policy is None or proposal is None or policy.closing_proposal is not proposal
+            or flow is not policy.loop.action_resolution_flow or flow.expectation_origin != "npc"
+            or flow.action_expectations is None or active_player_task() is not policy.binding
+            or proposal.runtime_write_permit is not policy.binding.permit
+            or attempt.agent_id != policy.duty.agent_id or attempt.parameters["goal_id"] != policy.duty.goal_id
+            or attempt.target != policy.duty.door_id):
+        raise PermissionError("missing live maintenance selection")
+    policy.binding.check()
+    policy.closing_proposal = None
+    return policy.duty
 
 
 @dataclass
@@ -112,6 +151,7 @@ class ActionResolutionFlow:
             if hasattr(self.resolution_engine, "simulation_time"):
                 setattr(self.resolution_engine, "simulation_time", simulation_tick)
 
+        duty = _consume_close(self, action_proposal, attempt)
         expectation = None
         if self.action_expectations is not None:
             if action_proposal_id is not None and action_proposal_id != attempt.action_proposal_id:
@@ -119,7 +159,11 @@ class ActionResolutionFlow:
             action_proposal_id = attempt.action_proposal_id
             expectation = self.action_expectations.freeze(attempt, action_proposal, origin=self.expectation_origin)
             self.action_expectations.begin_resolution(expectation)
-        resolution_result = self.resolution_engine.resolve(attempt)
+        token = _active_close.set((attempt, duty))
+        try:
+            resolution_result = self.resolution_engine.resolve(attempt)
+        finally:
+            _active_close.reset(token)
         if not isinstance(resolution_result, ResolutionResult):
             raise TypeError(
                 "ResolutionEngine.resolve must return a ResolutionResult"

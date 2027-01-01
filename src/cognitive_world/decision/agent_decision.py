@@ -28,7 +28,9 @@ from cognitive_world.decision.autonomous import (
 class _ReactionChoice:
     """One call only. Never stored in the shared decision or its Proposal."""
 
-    def __init__(self, agent, binding, loop, observations):
+    def __init__(self, agent, binding, loop, observations, *, duty=None, trigger=None):
+        self.duty, self.trigger = duty, trigger
+        self.closing_proposal = None
         self.agent, self.binding, self.loop = agent, binding, loop
         permit = binding.permit
         issuer = loop.action_resolution_flow.action_expectations
@@ -48,13 +50,16 @@ class _ReactionChoice:
         self.binding.check()
         self.candidates = _reaction_candidates(replace(
             situation, affordances=tuple(a for a in situation.affordances if a.source_refs in self.sources),
-        ))
+        ), duty=self.duty if self.trigger in self.sources else None, trigger=self.trigger)
         return self.candidates
 
     def bind(self, selected, proposal):
         if self.bound or not any(selected is item for item in self.candidates):
             raise PermissionError("reaction selection was substituted")
         self.bound = True
+        from .autonomous import _CLOSE
+        if selected.strategy == _CLOSE:
+            self.closing_proposal = proposal
         if selected is self.candidates[-1]:
             self.hold_proposal = proposal
 

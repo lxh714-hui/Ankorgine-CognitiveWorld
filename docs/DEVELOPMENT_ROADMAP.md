@@ -447,6 +447,12 @@ P4.18 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.18 plannin
 
 Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.19 is `NOT STARTED`.
 
+## WP-05 — Conditional duty milestone
+
+**ACCEPT WITH EXPLICIT LIMITATIONS** following independent acceptance and Owner ratification. The bounded observer can close an observed open door under an authored duty. The [acceptance record](REPOSITORY_STATUS.md#wp-05--independent-acceptance) documents the 81-input comparison, cold restoration and retained limitations.
+
+The sample demonstrates a first intervention and restraint on reopening. It establishes no target action rate, long-term duty cycle or player understanding of the actor's motivation. WP05-D04, WP05-D05 and WP04-D09 remain deferred. No subsequent work is authorized here.
+
 ## WP-04 — Bounded NPC choice milestone
 
 **ACCEPT WITH EXPLICIT LIMITATIONS** following independent WP04-F02 re-acceptance and Owner ratification. The WP-03 observer can associate supported Chinese goals with door opening or passage traversal and make a trusted choice to take no physical action. See the [acceptance record](REPOSITORY_STATUS.md#wp-04--final-independent-re-acceptance).

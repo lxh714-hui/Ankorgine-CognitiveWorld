@@ -89,7 +89,7 @@ def test_old_clarification_cannot_rebind_after_formal_travel(world_id):
 def test_clarification_keeps_original_identity_when_candidate_order_and_handles_change(monkeypatch):
     from dataclasses import replace
 
-    session = start_new_world(WorldPackageCatalog(PACKAGES).package("rain-harbor"),
+    session = start_new_world(_without_duties(WorldPackageCatalog(PACKAGES).package("rain-harbor")),
                               trust=HmacPersistenceTrust(b"ordered-choice-key" * 4),
                               input_understanding_provider=CandidateInteractionInterpreter(clarify=True))
     try:
@@ -122,7 +122,7 @@ def test_clarification_survives_unrelated_formal_world_change():
     from cognitive_world.event.factory import SystemEventFactory
     from cognitive_world.event.handler import EventHandler
 
-    session = start_new_world(WorldPackageCatalog(PACKAGES).package("rain-harbor"),
+    session = start_new_world(_without_duties(WorldPackageCatalog(PACKAGES).package("rain-harbor")),
                               trust=HmacPersistenceTrust(b"unrelated-choice-key" * 4),
                               input_understanding_provider=CandidateInteractionInterpreter(clarify=True))
     try:
@@ -221,7 +221,7 @@ def test_free_text_clarification_keeps_authorized_target_path():
             return PlayerInputAssessment(InputUnderstandingStatus.ACTION, prior.intent,
                                          door.supported_methods[0], door.handle)
 
-    session = start_new_world(WorldPackageCatalog(PACKAGES).package("rain-harbor"),
+    session = start_new_world(_without_duties(WorldPackageCatalog(PACKAGES).package("rain-harbor")),
                               trust=HmacPersistenceTrust(b"free-text-choice-key" * 4),
                               input_understanding_provider=FreeText())
     try:
@@ -555,7 +555,7 @@ def test_candidate_interaction_observation_and_choice_are_authorized_across_worl
 def test_choice_clarification_continues_original_action_once_across_worlds(world_id):
     catalog = WorldPackageCatalog(PACKAGES)
     interpreter = CandidateInteractionInterpreter(clarify=True)
-    session = start_new_world(catalog.package(world_id),
+    session = start_new_world(_without_duties(catalog.package(world_id)),
                               trust=HmacPersistenceTrust(b"choice-test-key" * 4),
                               input_understanding_provider=interpreter)
     try:
@@ -583,7 +583,7 @@ def test_choice_clarification_continues_original_action_once_across_worlds(world
 @pytest.mark.parametrize("world_id", ("clockwork-library", "rain-harbor"))
 def test_candidate_handle_maps_only_to_observed_target_before_formal_commit(world_id):
     catalog = WorldPackageCatalog(PACKAGES)
-    session = start_new_world(catalog.package(world_id),
+    session = start_new_world(_without_duties(catalog.package(world_id)),
                               trust=HmacPersistenceTrust(b"handle-test-key" * 4),
                               input_understanding_provider=CandidateInteractionInterpreter())
     try:
@@ -787,7 +787,7 @@ def test_yes_no_answer_is_only_interpreted_for_an_explicit_yes_no_clarification(
             )
 
     catalog = WorldPackageCatalog(PACKAGES)
-    session = start_new_world(catalog.package("rain-harbor"),
+    session = start_new_world(_without_duties(catalog.package("rain-harbor")),
                               trust=HmacPersistenceTrust(b"confirm-test-key" * 4),
                               input_understanding_provider=ConfirmationInterpreter())
     try:
@@ -881,8 +881,9 @@ def test_desktop_gateway_continues_the_issued_clarification(tmp_path):
             sleep(0.01)
         assert gateway.input_status(answer_id).outcome_status == "resolved"
         new_events = session.runtime.context.event_history.get_events()[before_events:]
-        assert len(new_events) == 1 and new_events[0].has_trusted_source("resolution")
-        assert session.runtime.context.world_state.environment[target].is_open
+        _assert_maintenance_pair(session, new_events)
+        assert new_events[0].changes[1]["door_id"] == target
+        assert not session.runtime.context.world_state.environment[target].is_open
     finally:
         gateway.close()
 
@@ -1152,7 +1153,10 @@ def test_distinct_packages_start_and_submit_through_real_async_event_chain(world
         assert result.execution is PlayerTaskExecutionState.COMPLETED
         assert result.outcome_status == "resolved"
         events = runtime.context.event_history.get_events()
-        assert len(events) == initial_events + 1
+        if world_id == "rain-harbor":
+            _assert_maintenance_pair(session, events[initial_events:])
+        else:
+            assert len(events) == initial_events + 1
         assert events[-1].has_trusted_source("resolution")
         assert session.output.messages_for(binding.player_id)
         assert session.player_tasks.completion(handle).result(timeout=5) == result
@@ -1376,7 +1380,11 @@ def test_saved_world_cold_resumes_original_history_and_continues_action(world_id
         handle = resumed.player_tasks.submit_input(request)
         result = resumed.player_tasks.completion(handle).result(timeout=5)
         assert result.execution is PlayerTaskExecutionState.COMPLETED
-        assert len(resumed.runtime.context.event_history.get_events()) == len(restored_events) + 1
+        new_events = resumed.runtime.context.event_history.get_events()[len(restored_events):]
+        if world_id == "rain-harbor":
+            _assert_maintenance_pair(resumed, new_events)
+        else:
+            assert len(new_events) == 1
     finally:
         resumed.close()
 
@@ -1920,14 +1928,15 @@ def test_p413_event_and_feedback_have_independent_page_receipts(p413_host):
     request_id = host.submit_input("打开门")
     status = session.player_tasks.completion(host._handles[request_id]).result(timeout=5)
     assert status.outcome_status == "resolved"
-    event = session.runtime.context.event_history.get_events()[-1]
+    event, response = session.runtime.context.event_history.get_events()[-2:]
+    _assert_maintenance_pair(session, (event, response))
     pipeline = session.player_service.presentation
     feedback = pipeline.publish_action_feedback(event.id, request_id, has_visible_result=False)
     assert feedback is not None
     page._append_display()
     receipts = [r for r in page.delivery_evidence().items if r.state == "DELIVERED_TO_PAGE"]
     facts = [r for r in receipts if r.item.kind == "fact"]
-    assert facts and all(r.item.source.event_ids == (event.id,) for r in facts)
+    assert [r.item.source.event_ids for r in facts] == [(event.id,), (response.id,)]
     result, = [r for r in receipts if r.item.kind == "action_feedback"]
     assert result.item.source.request_id == request_id and result.item.source.event_ids == (event.id,)
     assert result.item.source.acceptance is not facts[0].item.source.acceptance
@@ -2741,7 +2750,7 @@ def test_p415_f01_conflict_first_seen_on_input_recheck(p413_host, monkeypatch):
 ])
 def test_wp03_desktop_reaction(case, monkeypatch):
     world = "clockwork-library" if case == "other-world" else "rain-harbor"
-    session = start_new_world(WorldPackageCatalog(PACKAGES).package(world),
+    session = start_new_world(_without_duties(WorldPackageCatalog(PACKAGES).package(world)),
                               trust=HmacPersistenceTrust(b"reaction-test" * 4),
                               input_understanding_provider=CandidateInteractionInterpreter(
                                   observe=case == "read-only"))
@@ -2841,13 +2850,36 @@ def test_wp03_desktop_reaction(case, monkeypatch):
         session.close()
 
 
+def _without_duties(package):
+    """Keep legacy single-effect and HOLD controls independent of maintenance."""
+    from dataclasses import replace
+    proposal = package.proposal
+    return replace(package, proposal=replace(
+        proposal, scenarios=tuple(replace(s, duties=()) for s in proposal.scenarios)
+    ))
+
+
+def _assert_maintenance_pair(session, events):
+    opening, closing = events
+    player = session.runtime.context.player_session.controlled_agent_id
+    observer = session.player_service._reaction_target[2].agent_id
+    assert player != observer and opening.id != closing.id
+    for event, actor, direction in ((opening, player, True), (closing, observer, False)):
+        assert event.has_trusted_source("resolution") and event.metadata["action_expectation_id"]
+        effect = event.changes[1]
+        assert effect["actor_id"] == actor and effect["state"].is_open is direction
+    assert opening.changes[1]["state"] == closing.changes[1]["expected"] and closing.changes[1]["key_id"] is None
+    assert session.runtime.context.world_state.environment[closing.changes[1]["door_id"]] == closing.changes[1]["state"]
+
+
 @pytest.fixture
 def wp03_restored(tmp_path, request):
     """Cold load through a second manager. No persisted product resources are edited."""
     from dataclasses import replace
     from cognitive_world.content.models import MechanismTemplate
 
-    package = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    package_prep = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    package = _without_duties(package_prep)
     if getattr(request, "param", None) == "second-door":
         # Give the two actors distinct, observable operations in the same room.
         locations = list(package.proposal.locations)
@@ -3069,7 +3101,8 @@ def _wp04_world(case):
     from dataclasses import replace
     from cognitive_world.content.models import MechanismTemplate
 
-    package = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    package_prep = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    package = _without_duties(package_prep)
     doors = {"C01", "C04", "C05", "C08", "D05", "E07"}
     if case in doors | {"C02", "D02", "D03"}:
         goal = "打开门" if case in doors else "前往未知区域" if case == "D02" else "通过通道"
@@ -3356,3 +3389,185 @@ def test_wp04_f02_f_physical_and_unresolved(monkeypatch):
                 assert result.resolution.success and result.event is not None
         finally:
             session.close()
+
+
+@pytest.fixture
+def wp05_live():
+    trust = HmacPersistenceTrust(b"bounded-duties" * 4)
+    package = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    session = start_new_world(package, trust=trust,
+                              input_understanding_provider=CandidateInteractionInterpreter())
+    try:
+        yield session, trust
+    finally:
+        session.close()
+
+
+def _wp05_open(session, key):
+    context = session.runtime.context
+    start = len(context.event_history.get_events())
+    request = PlayerInputRequest(key, context.player_session.session_id,
+                                 session.package.world_id, "Open the observed door")
+    handle = session.player_tasks.submit_input(request)
+    assert session.player_tasks.completion(handle).result(timeout=5).outcome_status == "resolved"
+    events = context.event_history.get_events()[start:]
+    assert events[0].id == session.player_service._requests[key][1].id
+    return events
+
+
+@pytest.mark.parametrize("case", [f"E{i:02}" for i in range(1, 7)])
+def test_wp05_causal_boundary(wp05_live, case, monkeypatch):
+    from dataclasses import replace
+    from cognitive_world.resolution.causal import DoorCausalAssessmentPolicy
+    session, _ = wp05_live
+    records = _wp04_capture(session, monkeypatch)
+    assess = DoorCausalAssessmentPolicy.assess
+    npc = session.player_service._reaction_target[2].agent_id
+    attempts = []
+
+    def checked(self, attempt, current, **kwargs):
+        if attempt.agent_id == npc:
+            attempts.append(attempt)
+            if case == "E02":
+                current = replace(current, physical_capabilities=())
+            elif case == "E03":
+                current = replace(current, target=replace(current.target, hand_operable=False))
+            elif case == "E04":
+                current = replace(current, target=replace(current.target, is_locked=True))
+            elif case == "E05":
+                current = replace(current, target=replace(current.target, is_open=False))
+            elif case == "E06":
+                current = replace(current, physical_capabilities=None)
+        return assess(self, attempt, current, **kwargs)
+
+    monkeypatch.setattr(DoorCausalAssessmentPolicy, "assess", checked)
+    events = _wp05_open(session, case)
+    result, = records
+    assert attempts == [result.attempt]
+    if case == "E01":
+        _assert_maintenance_pair(session, events)
+        assert result.resolution.success and result.event.id == events[1].id
+    else:
+        assert not result.resolution.success
+        assert events[0].changes[1]["state"].is_open
+        if case == "E05":
+            assert len(events) == 2 and len(events[1].changes) == 1
+            assert session.runtime.context.world_state.environment[events[0].changes[1]["door_id"]].is_open
+        else:
+            assert len(events) == 1
+            assert result.resolution.outcome == "unresolved" and result.event is None
+
+
+@pytest.mark.parametrize("case", [f"F{i:02}" for i in range(1, 7)])
+def test_wp05_authorization(wp05_live, case, monkeypatch):
+    from dataclasses import replace
+    from cognitive_world.resolution import action_flow
+    from cognitive_world.resolution.effect_updates import door_update
+    session, _ = wp05_live
+    runtime = session.runtime
+    flow = runtime.agent_action_loop.action_resolution_flow
+    original = action_flow._consume_close
+    verified = []
+
+    def check(active, proposal, attempt):
+        if active is not flow:
+            return original(active, proposal, attempt)
+        if case in ("F01", "F02", "F03", "F04"):
+            from copy import copy
+            altered = (copy(proposal) if case == "F01" else None if case == "F02" else proposal)
+            other_flow = replace(flow) if case == "F03" else flow
+            other_attempt = attempt
+            if case == "F04":
+                other_attempt = type(attempt)(
+                    attempt.attempt_id, attempt.agent_id, attempt.action_proposal_id,
+                    attempt.action_type, ["other"], attempt.parameters, attempt.metadata,
+                )
+            with pytest.raises(PermissionError):
+                original(other_flow, altered, other_attempt)
+        duty = original(active, proposal, attempt)
+        verified.append(duty)
+        with pytest.raises(PermissionError):
+            original(active, proposal, attempt)
+        return duty
+
+    monkeypatch.setattr(action_flow, "_consume_close", check)
+    events = _wp05_open(session, case)
+    _assert_maintenance_pair(session, events)
+    duty, = verified
+    event = events[1]
+    assert duty.evidence_tag in event.metadata["physical_effect_provenance"][0]["verified_conditions"]
+    if case == "F05":
+        with pytest.raises(ValueError, match="changed"):
+            door_update(event, runtime.context.world_state)
+    if case == "F06":
+        issuer = runtime.event_processor.action_expectations
+        expected = issuer.store_for(duty.agent_id).get_memory(event.metadata["action_expectation_id"]).content
+        assert expected.owner_id == duty.agent_id
+
+
+@pytest.mark.parametrize("case", [f"G{i:02}" for i in range(1, 7)])
+def test_wp05_cold_history(wp05_live, case, tmp_path, monkeypatch):
+    session, trust = wp05_live
+    manager = SaveManager(tmp_path / "saves", trust=trust, codec=scenario_snapshot_codec())
+    prior = case not in ("G01", "G04")
+    if prior:
+        _assert_maintenance_pair(session, _wp05_open(session, "first"))
+    if case == "G03":
+        assert len(_wp05_open(session, "again")) == 1
+    saved = manager.create_manual_save(runtime=session.runtime, cognition=session.cognition,
+                                       memory_store=session.memory_store, agent_contexts=session.agent_contexts)
+    restored = resume_saved_world(
+        session.package, manager=SaveManager(manager.root, trust=trust, codec=scenario_snapshot_codec()),
+        save_id=saved.save_id, timeline_id=saved.timeline_id, trust=trust,
+        input_understanding_provider=CandidateInteractionInterpreter())
+    try:
+        context = restored.runtime.context
+        assert restored.runtime.write_fence.session_id != session.runtime.write_fence.session_id
+        prefix = session.runtime.context.event_history.get_events()
+        assert context.event_history.get_events()[:len(prefix)] == prefix
+        if case == "G03":
+            assert context.world_state.environment == session.runtime.context.world_state.environment
+            return
+        if case == "G04":
+            monkeypatch.setattr(type(context.event_history), "export_persisted_records", lambda self: ())
+        if case == "G05":
+            assert len(_wp05_open(session, "old-branch")) == 1
+        records = _wp04_capture(restored, monkeypatch)
+        events = _wp05_open(restored, "new-branch")
+        result, = records
+        if prior or case == "G04":
+            assert len(events) == 1 and result.non_physical_source is not None
+            assert result.attempt is result.event is None
+            if case == "G06":
+                assert result.proposal.runtime_write_permit.session_id == restored.runtime.write_fence.session_id
+        else:
+            _assert_maintenance_pair(restored, events)
+    finally:
+        restored.close()
+
+
+@pytest.mark.parametrize("case", [f"H{i:02}" for i in range(1, 7)])
+def test_wp05_bounded_product(wp05_live, case, monkeypatch):
+    session, _ = wp05_live
+    context = session.runtime.context
+    records = _wp04_capture(session, monkeypatch)
+    request, handle, parent = _wp03_action(session)
+    child = _wp03_turn(session).downstream_event
+    _assert_maintenance_pair(session, (parent, child))
+    if case == "H01":
+        assert session.player_tasks.submit_input(request) is handle
+        assert len(records) == 1
+    elif case == "H02":
+        assert any(child.id in message.source_event_ids for message in
+                   session.output.messages_for(context.player_session.player_id))
+    elif case == "H03":
+        assert any(child.id in receipt.event_ids for receipt in session.output.delivery_evidence()[0])
+    elif case == "H04":
+        assert any(o.has_trusted_provenance() and o.source_event_id == child.id
+                   for o in context.observation_store.get_by_observer(context.player_session.controlled_agent_id))
+    elif case == "H05":
+        assert len(_wp05_open(session, "reopen")) == 1
+        assert records[-1].non_physical_source and records[-1].event is None
+    else:
+        assert context.event_history.get_processing_status(child.id).name == "COMPLETE"
+        assert session.runtime.event_processor.action_expectations.context is context

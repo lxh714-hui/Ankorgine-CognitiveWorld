@@ -481,6 +481,12 @@ Never solve a temporary problem by damaging the permanent architecture.
 - Revalidate affected observations. Mark drift `STALE`, preserve `CONFLICT` alongside drift reasons and withdraw unsupported positive blocking findings. Late evidence updates only the matching obligation.
 - Diagnostics must never revive expired grants, take over work, trigger Close, retry, replay, recovery or relay sealing, or authorize release or exit.
 
+### WP-05 conditional duty safeguards
+
+- Bind the duty to validated content references and stable goal identity. Do not derive it from names, prose, list positions or model output. Keep the existing bounded actor admission separate from candidate generation.
+- Preserve the NPC's own current Observation, B3 selection and single-use execution checks. A duty cannot force a choice, bypass physical checks or directly write world state. Keep a trusted hold distinct from an attempted action with an `unresolved` result.
+- Verify same-door suppression before and after cold restoration. Missing history cannot reset eligibility. Retain no-duty controls alongside actual default-package tests for formal effects and authorized delivery.
+
 ### WP-04 non-physical selection safeguards
 
 - Restrict goal matching to the bounded NPC turn. Never infer a command from a general duty or use another actor's knowledge. Recheck physical feasibility in Resolution.

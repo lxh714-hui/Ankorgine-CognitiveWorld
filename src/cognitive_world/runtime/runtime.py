@@ -620,6 +620,52 @@ class SimulationRuntime:
             turn_records, scheduled_records, content_findings,
         )
 
+    def _door_opportunity(self, agent, observation):
+        from cognitive_world.content.models import KeepClosed
+        from cognitive_world.content.runtime import scenario_state_key, ScenarioRuntimeState
+        from cognitive_world.core.door import DoorState
+        fact = observation.content
+        if (not observation.has_trusted_provenance() or getattr(fact, "predicate", None) != "door_open"
+                or fact.value is not True or observation.observer_id != agent.agent_id):
+            return None
+        facts = self.context.world_state.facts
+        matches = [v for v in facts.values() if type(v) is KeepClosed and v.door_id == fact.subject_ref]
+        if len(matches) != 1:
+            return None
+        duty, = matches
+        state = facts.get(scenario_state_key(duty.world_id, duty.instance_id))
+        if (duty.version != 1 or facts.get(duty.key) != duty or type(state) is not ScenarioRuntimeState
+                or (state.world_id, state.instance_id, state.template_id) != (
+                    duty.world_id, duty.instance_id, duty.template_id)
+                or duty.agent_id != agent.agent_id or duty.character_id != agent.character_id
+                or duty.goal_id not in agent.goal_ids):
+            return None
+        # Only a complete signed prefix can establish absence of prior intervention.
+        # Historical effects restrict eligibility. They never supply NPC knowledge.
+        history = self.context.event_history
+        try:
+            records = history.export_persisted_records()
+        except (PermissionError, ValueError):
+            return None
+        events = history.get_events()
+        if len(records) != len(events):
+            return None
+        opened = False
+        for event in events:
+            for effect in event.changes:
+                if (effect.get("effect_type") != "door_state_changed"
+                        or effect.get("door_id") != duty.door_id):
+                    continue
+                after = effect.get("state")
+                if type(after) is not DoorState or not event.has_trusted_source("resolution"):
+                    return None
+                # A previous intervention suppresses another one. An
+                # unattributable reverse transition cannot prove eligibility either.
+                if not after.is_open:
+                    return None
+                opened = event.id == observation.source_event_id and after.is_open
+        return duty if opened else None
+
     def _react_once(self, agent_id, observation, binding):
         """Use the originating task permit; no tick, due extraction or ambient runner."""
         binding.check()
@@ -847,9 +893,16 @@ class SimulationRuntime:
                             if (bounded_default and type(self.agent_action_loop) is AgentActionLoop
                                     and self.agent_action_loop.inspection_service is None):
                                 from cognitive_world.decision.agent_decision import _ReactionChoice
-                                turn_decision = replace(turn_decision, candidate_policy=_ReactionChoice(
+                                from cognitive_world.resolution.action_flow import _maintenance_turn
+                                trigger = reaction[1]
+                                duty = self._door_opportunity(agent, trigger)
+                                policy = _ReactionChoice(
                                     agent, reaction[2], self.agent_action_loop, observations,
-                                ))
+                                    duty=duty, trigger=(f"percept:{trigger.observation_id}", trigger.source_event_id),
+                                )
+                                if duty is not None:
+                                    batches.enter_context(_maintenance_turn(policy))
+                                turn_decision = replace(turn_decision, candidate_policy=policy)
                         with agent_batch.effect(occurrence_index, "AGENT_TURN", agent):
                             execution = run_result(
                                 agent, cognition_context, turn_decision, **run_options
@@ -947,6 +1000,12 @@ class SimulationRuntime:
                                 if reaction is not None:
                                     reaction[2].check()
                                 with self.write_fence.commit_scope():
+                                    if (bounded_default and getattr(turn_decision.candidate_policy, "duty", None)
+                                            and event.changes[1:] and any(
+                                                c.get("door_id") == turn_decision.candidate_policy.duty.door_id
+                                                for c in event.changes[1:])
+                                            and self._door_opportunity(agent, reaction[1]) != turn_decision.candidate_policy.duty):
+                                        raise PermissionError("maintenance opportunity is no longer current")
                                     try:
                                         dispatch_results.append(
                                             self._dispatch_batch_event(agent_batch, occurrence_index, event)

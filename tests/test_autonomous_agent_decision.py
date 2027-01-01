@@ -583,3 +583,45 @@ def test_wp04_evidence(case):
     assert hold.target is None
     if case == "B06":
         assert hold.uncertainties == ("ambiguous_target",)
+
+
+@pytest.mark.parametrize("case", [f"{group}{i:02}" for group in "CD" for i in range(1, 7)])
+def test_wp05_opportunity(case):
+    from dataclasses import replace
+    from cognitive_world.content.models import KeepClosed
+    from cognitive_world.decision.autonomous import _CLOSE, _HOLD, _reaction_candidates
+
+    situation = _wp04_situation("Maintain the area")
+    duty = KeepClosed("w", "i", "t", "assignment", situation.owner_id, "character", "g", "door")
+    fact = replace(situation.observed_facts[0], value="True")
+    trigger = fact.percept_id, fact.source_event_id
+    facts = (fact,)
+    if case == "C02":
+        duty = None
+    elif case == "C03":
+        duty = replace(duty, agent_id="someone-else")
+    elif case == "C04":
+        duty = replace(duty, goal_id="other")
+    elif case == "C05":
+        duty = replace(duty, door_id="another")
+    elif case == "C06":
+        facts = (replace(fact, value="False"),)
+    elif case == "D01":
+        facts = ()
+    elif case == "D02":
+        trigger = ("other", fact.source_event_id)
+    elif case == "D03":
+        trigger = (fact.percept_id, "other")
+    elif case == "D04":
+        facts += (replace(fact, value="False"),)
+    elif case == "D05":
+        situation = replace(situation, goals=(replace(situation.goals[0], blocked=True),))
+    elif case == "D06":
+        situation = replace(situation, goals=(replace(situation.goals[0], status="completed"),))
+    *actions, hold = _reaction_candidates(replace(situation, observed_facts=facts), duty=duty, trigger=trigger)
+    assert hold.strategy == _HOLD and hold.target is None
+    if case == "C01":
+        action, = actions
+        assert (action.strategy, action.target, action.goal_id, action.source_refs) == (_CLOSE, "door", "g", trigger)
+    else:
+        assert not actions

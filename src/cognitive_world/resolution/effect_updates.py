@@ -35,14 +35,20 @@ def door_update(event, world_state):
     if expected.door_id != door_id or state.door_id != door_id:
         raise ValueError("door effect identity mismatch")
     _validate_physical_effect_provenance(event, effect, target_id=door_id)
+    if expected.is_open:
+        from cognitive_world.content.models import KeepClosed
+        duties = [d for d in world_state.facts.values() if type(d) is KeepClosed and d.door_id == door_id]
+        if (len(duties) != 1 or duties[0].agent_id != effect["actor_id"]
+                or duties[0].evidence_tag not in event.metadata["physical_effect_provenance"][0]["verified_conditions"]
+                or not event.metadata.get("action_expectation_id") or expected.is_locked):
+            raise PermissionError("unbound door maintenance effect")
     if (
-        expected.is_open
-        or not state.is_open
+        expected.is_open == state.is_open
         or state.is_locked
         or (state.interaction_location_id, state.hand_operable, state.key_id)
         != (expected.interaction_location_id, expected.hand_operable, expected.key_id)
     ):
-        raise ValueError("door effect is not a supported open-state transition")
+        raise ValueError("door effect is not a supported door transition")
     current = world_state.environment.get(door_id)
     if current != expected:
         raise ValueError("door state changed after causal assessment")

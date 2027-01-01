@@ -845,7 +845,10 @@ def _matches_opportunity(description, opportunity, fact):
     )
 
 
-def _reaction_candidates(situation):
+_CLOSE = "maintain_closed_door_v1"
+
+
+def _reaction_candidates(situation, *, duty=None, trigger=None):
     # Keep target, state and both provenance references from the same L1 fact.
     facts = {(f.predicate, f.subject_ref): f for f in situation.observed_facts
              if f.fact_type == "environment_state" and f.percept_id and f.source_event_id}
@@ -854,6 +857,28 @@ def _reaction_candidates(situation):
                     key=lambda g: (-g.motivation_score, g.goal_id))
     reason = "no_supported_goal"
     for goal in active:
+        if (duty is not None and duty.agent_id == situation.owner_id and trigger is not None
+                and goal.goal_id == duty.goal_id):
+            # The duty supplies desired state only. The exact current percept
+            # must independently justify both the object and its deviation.
+            fact = facts.get(("door_open", duty.door_id))
+            relevant = [f for f in situation.observed_facts
+                        if f.subject_ref == duty.door_id and f.predicate == "door_open"
+                        and f.source_event_id == trigger[1]]
+            if (fact and fact.value == "True" and len(relevant) == 1
+                    and (fact.percept_id, fact.source_event_id) == trigger):
+                method = "Close the observed door by hand"
+                choice = _candidate(
+                    situation, index=len(choices), goal=goal, intent="Close the observed door",
+                    target=duty.door_id, method=method, required_capabilities=("manual_manipulation",),
+                    steps=(method,), preconditions=("Recheck current access and actor capability.",),
+                    expected_result="The door closes.", uncertainties=("Current conditions require Resolution.",),
+                    estimated_risk=0.2, commitment=0.55, strategy=_CLOSE,
+                )
+                choices.append(replace(choice, source_refs=trigger))
+                if len(choices) == MAX_CANDIDATES - 1:
+                    break
+            continue
         matches = []
         for opportunity in situation.affordances:
             predicate = "door_open" if opportunity.domain == "door_operation" else "passage_destination"

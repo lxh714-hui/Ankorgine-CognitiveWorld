@@ -353,7 +353,16 @@ def test_qt_stage_keeps_early_input_then_commits_once(qtbot, tmp_path, local_mod
         qtbot.waitUntil(lambda: bool(host._handles) and stage.submit.isEnabled(), timeout=5000)
         assert interpreted == ["打开门"]
         assert host.input_status(stage._pending_request).outcome_status == "resolved"
-        assert len(context.event_history.get_events()) == len(before) + 1
+        opening, closing = context.event_history.get_events()[len(before):]
+        assert len(host._handles) == 1
+        assert opening == host._active.player_service._requests[stage._pending_request][1]
+        assert opening.has_trusted_source("resolution") and closing.has_trusted_source("resolution")
+        assert opening.changes[1]["actor_id"] == context.player_session.controlled_agent_id
+        assert closing.changes[1]["actor_id"] == host._active.player_service._reaction_target[2].agent_id
+        assert opening.changes[1]["state"].is_open and not closing.changes[1]["state"].is_open
+        assert closing.changes[1]["expected"] == opening.changes[1]["state"]
+        batch, = context.agent_scheduler.responsibility_evidence().batches
+        assert batch.items[0].downstream_event == closing
         assert stage.input_area.toPlainText() == ""
         assert not any("WARMUP_PRIVATE_RESPONSE" in item.text for item in host.read_display())
     finally:

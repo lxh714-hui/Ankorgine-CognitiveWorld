@@ -712,7 +712,12 @@ class DoorCausalAssessmentPolicy:
             method_text = steps[0]
         if semantic_effect_type is not None and semantic_effect_type != "door_state_changed":
             return CausalAssessment(AssessmentStatus.INSUFFICIENT_INFORMATION, "suggested effect has no installed door rule", missing_evidence=(f"state_transition_unsupported:{semantic_effect_type}",))
-        if semantic_effect_type is None and (not _contains_operation(method_text) or _contains_negation(method_text)):
+        from .action_flow import _close_duty
+        duty = _close_duty(attempt)
+        if duty is not None and (semantic_effect_type is not None or duty.door_id != raw.door_id or raw.is_locked):
+            return CausalAssessment(AssessmentStatus.INSUFFICIENT_INFORMATION, "unsupported maintenance transition",
+                                    missing_evidence=("door_transition",))
+        if duty is None and semantic_effect_type is None and (not _contains_operation(method_text) or _contains_negation(method_text)):
             return CausalAssessment(AssessmentStatus.INSUFFICIENT_INFORMATION, "method is not covered by an installed causal rule", missing_evidence=("method_rule",))
         reach = context.interaction_reach
         if reach is not None and reach.configured:
@@ -724,9 +729,9 @@ class DoorCausalAssessmentPolicy:
                     failure_conditions=("interaction_out_of_reach",),
                     failure_source_refs=context.source_refs,
                     failure_state_slot_reads=tuple(r for r in context.slot_reads if r.slot in reach.slots))
-        if raw.is_open:
+        if raw.is_open == (duty is None):
             return CausalAssessment(
-                AssessmentStatus.INFEASIBLE, "door is already open",
+                AssessmentStatus.INFEASIBLE, "door is already closed" if duty else "door is already open",
                 result_kind=ActionResultKind.GOAL_ALREADY_SATISFIED,
             )
         tools = params.get("tools", ())
@@ -750,7 +755,7 @@ class DoorCausalAssessmentPolicy:
             )
         if not hand_operation:
             return CausalAssessment(AssessmentStatus.INSUFFICIENT_INFORMATION, "manual capability or door operability is unknown", missing_evidence=("manual_manipulation", "hand_operable"))
-        changed = DoorState(raw.door_id, raw.interaction_location_id, True, False, raw.hand_operable, raw.key_id)
+        changed = DoorState(raw.door_id, raw.interaction_location_id, duty is None, False, raw.hand_operable, raw.key_id)
         effect = {
             "effect_type": "door_state_changed",
             "door_id": raw.door_id,
@@ -766,13 +771,14 @@ class DoorCausalAssessmentPolicy:
                 "target_state_matches",
                 "interaction_within_reach" if reach is not None and reach.configured else "actor_at_interaction_location",
                 "method_supported",
+                *((duty.evidence_tag,) if duty else ()),
                 "manual_manipulation_available",
                 *(("required_tool_owned",) if raw.is_locked and has_key else ()),
             ),
         )
         return CausalAssessment(
             AssessmentStatus.FEASIBLE,
-            "current state and method support opening",
+            "current state and method support closing" if duty else "current state and method support opening",
             effect_proposals=(proposal,),
         )
 
@@ -1104,6 +1110,11 @@ class MethodBasedResolutionEngine(ResolutionEngine):
         if proposal.state_slot_reads != context.slot_reads:
             return False
         if isinstance(context.target, DoorState):
+            from .action_flow import _close_duty
+            duty = _close_duty(attempt)
+            if duty and (duty.door_id != context.target.door_id or context.target.is_locked
+                         or duty.evidence_tag not in proposal.verified_conditions):
+                return False
             state = payload.get("state")
             required = {
                 "effect_type", "door_id", "expected", "state", "actor_id",
@@ -1113,12 +1124,12 @@ class MethodBasedResolutionEngine(ResolutionEngine):
                 set(payload) != required
                 or payload.get("effect_type") != "door_state_changed"
                 or type(state) is not DoorState
-                or not state.is_open
+                or state.is_open != (duty is None)
                 or state.is_locked
                 or (state.door_id, state.interaction_location_id, state.hand_operable, state.key_id)
                 != (context.target.door_id, context.target.interaction_location_id,
                     context.target.hand_operable, context.target.key_id)
-                or context.target.is_open
+                or context.target.is_open == (duty is None)
                 or payload.get("actor_location") != context.actor_location
                 or (context.interaction_reach.status != "reachable" if context.interaction_reach is not None
                     and context.interaction_reach.configured else context.actor_location != context.target.interaction_location_id)

@@ -85,6 +85,17 @@ class ContentValidator:
             for _, template_id, location_key in scenario.characters:
                 if template_id not in characters or location_key not in location_keys:
                     raise ValueError("missing CharacterTemplate or placement")
+            roster = {key: characters[tid] for key, tid, _ in scenario.characters}
+            doors = {(key, m.local_id) for key, tid in scenario.locations
+                     for m in locations[tid].mechanisms if m.kind == "door"}
+            subjects, duties = set(), set()
+            for duty in scenario.duties:
+                subject = (duty.location_ref, duty.mechanism_ref)
+                if (duty.assignee_ref not in roster or duty.goal_ref not in roster[duty.assignee_ref].goal_keys
+                        or subject not in doors or subject in subjects or duty.local_id in duties):
+                    raise ValueError("invalid or conflicting door duty")
+                subjects.add(subject)
+                duties.add(duty.local_id)
             for _, tid in scenario.locations:
                 zone = locations[tid].observation_zone
                 if zone is not None and zone.frame_id not in location_keys:
@@ -324,7 +335,9 @@ class ContentInstantiator:
         personalities, self_models, goals, runtime_agents = [], [], [], []
         for character in characters:
             template = self.registry.character(character.template_id)
-            goal_ids = [f"{character.agent_id}:goal:{index}" for index in range(len(template.goal_descriptions))]
+            goal_ids = ([f"{character.agent_id}:goal:key:{key}" for key in template.goal_keys]
+                        if template.goal_keys else
+                        [f"{character.agent_id}:goal:{index}" for index in range(len(template.goal_descriptions))])
             entities.append(Entity(character.agent_id, "character",
                 sensory_capabilities=template.sensory_capabilities,
                 physical_capabilities=template.physical_capabilities))
@@ -371,6 +384,15 @@ class ContentInstantiator:
         for agent in plan.agents:
             agents.register(agent)
         world.load_fact(plan.state_key, plan.state)
+        from .models import KeepClosed
+        scenario = self.registry.scenario(template_id)
+        roster = {key: actor for (key, _, _), actor in zip(scenario.characters, plan.instance.characters)}
+        for duty in scenario.duties:
+            actor = roster[duty.assignee_ref]
+            door_id = f"{world_id}:{instance_id}:mechanism:{duty.location_ref}/{duty.mechanism_ref}"
+            fact = KeepClosed(world_id, instance_id, template_id, duty.local_id, actor.agent_id,
+                              actor.instance_id, f"{actor.agent_id}:goal:key:{duty.goal_ref}", door_id)
+            world.load_fact(fact.key, fact)
         return plan.instance
 
     @staticmethod

@@ -1470,6 +1470,14 @@ The Application reads evidence reachable through existing component roots. The o
 
 [Independent re-acceptance and limits](REPOSITORY_STATUS.md#p418--final-independent-re-acceptance)
 
+## WP-05 — Conditional door maintenance
+
+In 《灰域之外》, Schema 6 links the assigned actor, stable goal key and door to a desired closed state. Initialization resolves those references into a typed `KeepClosed` fact. Changing the goal's wording or position does not change its identity. The words “维护观测区” alone confer no authority.
+
+Within the existing WP-03 reaction boundary, a trusted Observation of that door opening can support a candidate for the assigned NPC's active goal. AgentDecision may choose a trusted hold. A close requires the original B3 selection, current write permit, matching actor, goal and target, and physical validation in Resolution. Runtime rechecks the opportunity before dispatch. EventProcessor commits the confirmed change. Player output requires an authorized Observation and Presentation.
+
+Cold restoration preserves the duty and historical Events, not live authority. A prior closing transition for the same door suppresses another intervention across the retained history. Incomplete history cannot establish eligibility. There is no automatic reactivation or recurring patrol contract.
+
 ## WP-04 — Goal-linked opportunities and trusted inaction
 
 For the WP-03 bounded observer turn in 《灰域之外》, Runtime installs a turn-local choice policy. It considers active, unblocked goals and the NPC's own trusted Observations from the same Timeline, Runtime Session and restore generation. Each physical candidate requires a unique matching opportunity for that goal. The target, state, percept and source Event must agree with the same observed environment fact.

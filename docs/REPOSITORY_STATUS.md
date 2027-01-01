@@ -1,5 +1,56 @@
 # Repository Status
 
+## WP-05 — Independent acceptance
+
+**ACCEPT WITH EXPLICIT LIMITATIONS** ratified by the Project Owner for [conditional door maintenance](ARCHITECTURE.md#wp-05--conditional-door-maintenance). Stable goal and door references bind the duty. The NPC can select a formal close or abstain. Cold restoration preserves the historical suppression of repeated intervention.
+
+### Independent regression evidence
+
+| Suite | Passed | Failed | Skipped | Seconds |
+|---|---:|---:|---:|---:|
+| WP-05 | 48 | 0 | 0 | 13.38 |
+| WP-04 | 54 | 0 | 0 | 8.76 |
+| WP-03 | 44 | 0 | 0 | 5.22 |
+| Five-module compatibility | 645 | 0 | 0 | 29.33 |
+| Scheduler / Runtime / Presentation | 389 | 23 | 1 | 13.85 |
+| Agent / Host and related | 420 | 5 | 0 | 74.54 |
+| Additional causal and restore checks | 48 | 16 | 0 | 51.52 |
+
+Suites overlap. The independent rerun matched the retained baseline logs by test identity, normalized assertions, exceptions and call paths. The 44 historical failures remain open. Real Ollama integration was skipped by opt-in policy.
+
+- Scheduler / Runtime (14) included 13 missing Runtime B3 issuer paths and one missing `decision_trace`.
+- Presentation / migration (9) included eight trusted PlayerSession admission failures and one desktop dependency in `examples/json_objects.py`.
+- Related (5) included three missing Runtime B3 issuer paths and two trusted PlayerSession admission failures.
+- Additional causal checks (16) included eight missing verified execution sources, seven Stepwise B3 or host-plan admission failures and one exception-message mismatch caused by earlier B3 rejection.
+
+### Experience sample and limits
+
+Independent replay used the same 81 deterministic inputs, sequences and routes as the baseline. There were 42 observations, 24 door inputs and 15 passage movements. NPC turns rose from 12 to 24. The 12 first openings produced 12 formal NPC closes with authorized delivery, compared with zero before WP-05. All 12 reopenings produced trusted holds. Five additional probes varied goal wording, goal order, goal and door keys, assignment presence and roster order. Removing the duty left only the player Event.
+
+The existing WP-03 world and actor gate remains specific. Suppression scans same-door history with no automatic reactivation. Some legacy fixtures explicitly omit duties and only verify control scenarios. The sample does not establish long-run natural behavior, visible Qt experience, live model behavior or whether players understand who acted and why.
+
+WP05-D04, WP05-D05 and WP04-D09 remain deferred. Provider instance ownership, server-side execution outcome, Provider termination, Worker Coverage, Executor Termination, actual rendering and user confirmation each remain `UNKNOWN`. Production Relay remains **OPEN**. Application Exit remains **PENDING / UNRESOLVED** with an **UNCONDITIONAL** veto. D3 remains PARTIALLY CLOSED. OD-6 remains DIRECTION APPROVED ONLY. Prior decisions and PROVENANCE-UNRESOLVED stand. No new lifecycle or release authority is granted.
+
+### WP-05 accepted file identities
+
+| File | SHA-256 at independent acceptance |
+|---|---|
+| `src/anchor_desktop/worlds/rain-harbor/content.json` | `8734F48FCC27E240E4A6C8D0B785C8608BF086B55F89617EB31BA20905D34E50` |
+| `src/cognitive_world/content/llm.py` | `A54A61389DF17E2114E5D51657A79311D84696D6702B82A69E583713E05E2475` |
+| `src/cognitive_world/content/models.py` | `7185D5C45B170E96305B9FD7E169813ED9373CEA697EC4F71CEF87AB206A6926` |
+| `src/cognitive_world/content/persistence.py` | `A6454D20FD82522E523FE18645DCC4DCF5E08C91B1F41363A5055C505270802F` |
+| `src/cognitive_world/content/pipeline.py` | `DDC5CAD951E214E71F514B43857665B3A3F224FB7C7348E2DBEB7257A4B7B5B1` |
+| `src/cognitive_world/decision/agent_decision.py` | `B53DF61115EC877132ED3D661BDBA40A00E441302173366A0C3FDF2323F013C3` |
+| `src/cognitive_world/decision/autonomous.py` | `50EB412A346A6D7F1ABF7B975E89FF7605E91C5452E2C914C9F9A05C04D09B69` |
+| `src/cognitive_world/resolution/action_flow.py` | `3E17C48A8D950D8ECD8258551B4B4C696A9C62A5A1C6F36D6207E41A7A44B325` |
+| `src/cognitive_world/resolution/causal.py` | `3CDBB8843F2198680D1FB6E335048A53855149A99C9E49BF9500EAEBE95CF22F` |
+| `src/cognitive_world/resolution/effect_updates.py` | `A1021DBC935BB41B40DA21D120BB9C832E7273040FBC075A31A857FD4BCA1762` |
+| `src/cognitive_world/runtime/runtime.py` | `7C5F40C4A99EE3D1DFA378AE8EEB7494A15A306CC6FA6B1A446EFA8A2E0E9C0B` |
+| `tests/test_anchor_new_world_host.py` | `02D0BF5B562695B184EF7F0C8CCC4AE50549722B4780E0C5414F8D8A46580682` |
+| `tests/test_anchor_opening.py` | `BFFFDA3E805534B538C0E980DC83081645F5CEB7A7CD44D665A722776B3D9DB3` |
+| `tests/test_anchor_world_packages.py` | `CE62C43AB7D2C275760DF35FAFD37D5631343FF88E02177BB70607303428362B` |
+| `tests/test_autonomous_agent_decision.py` | `5D8520196A0D6429831A86534C1497516C1ECA377F36A811B62458B4D5319E45` |
+
 ## WP-04 — Final independent re-acceptance
 
 **ACCEPT WITH EXPLICIT LIMITATIONS** ratified by the Project Owner for [goal-linked opportunities and trusted inaction](ARCHITECTURE.md#wp-04--goal-linked-opportunities-and-trusted-inaction). WP04-F01 blocked hold conversion through ActionPipeline. Direct interpretation remained possible until WP04-F02. Independent new-world and cold-restore probes each rejected three submissions (a live copy before and after consumption and a copy made after consumption), with zero Provider calls, Attempt constructions or downstream NPC Events. Physical door opening, passage traversal and genuine `unresolved` remained distinct.
