@@ -553,6 +553,12 @@ class PlayerInputTaskCoordinator:
             token = activate_player_task(record.binding)
             record.binding.check()
             outcome = self._service.submit_input(record.request, _history=record.provider_history)
+            if self._service._reaction_target is not None:
+                try:
+                    self._service._react_to_action(record.request, outcome, record.provider_history)
+                except Exception as error:
+                    # The parent action already returned. Never retry it for a child failure.
+                    record.provider_history.note("npc_reaction", "RAISED", error=error)
         except PlayerTaskAborted as exc:
             with self._lock:
                 self._closure_generation += 1

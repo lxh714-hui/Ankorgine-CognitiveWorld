@@ -447,6 +447,12 @@ P4.18 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.18 plannin
 
 Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.19 is `NOT STARTED`.
 
+## WP-03 — Desktop NPC reaction milestone
+
+**ACCEPT WITH EXPLICIT LIMITATIONS** after WP03-F01 independent re-acceptance. New and restored Gray Domain Beyond Sessions support one bounded observer turn following an eligible player action. Controlled outcomes verified both authorized delivery and private-result isolation. The default scenario also demonstrated a legal turn without a confirmed action.
+
+Natural play still needs experience validation for the frequency, relevance and visibility of default NPC choices. This milestone does not authorize changes to world resources, continuous simulation, multiple NPCs or chained reactions. See the [acceptance record](REPOSITORY_STATUS.md#wp-03--final-independent-re-acceptance).
+
 ## Anchor desktop MVP — deferred work ledger (planning only)
 
 This is the existing roadmap's task record for capabilities deliberately outside the first runnable CW + CWUI desktop MVP. All entries below are **OPEN / DEFERRED**, not implemented or accepted by this inventory. Their IDs are unique within this roadmap; completing the MVP does not close them. World selection, player input/dialogue, supported door/passage adjudication, authorized Presentation, and local save/restore remain MVP work and are not deferred here.

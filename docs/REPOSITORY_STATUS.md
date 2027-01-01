@@ -1,5 +1,60 @@
 # Repository Status
 
+## WP-03 — Final independent re-acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [one bounded NPC turn](ARCHITECTURE.md#wp-03--one-bounded-npc-turn). The first audit rejected the restore path. It recorded a trigger but no reaction batch because the B3 issuer still referenced the pre-validation provider. WP03-F01 corrected the trusted binding. Independent Gateway probes confirmed one returned observer turn after both new entry and cold restore, with the clock unchanged.
+
+### Independent regression evidence
+
+| Suite | Passed | Failed | Skipped | Seconds |
+|---|---:|---:|---:|---:|
+| WP-03 including F01-A through F01-H | 44 | 0 | 0 | 6.16 |
+| Five compatibility modules | 645 | 0 | 0 | 26.89 |
+| Desktop Host | 142 | 0 | 0 | 11.70 |
+| Save and restore end to end | 36 | 0 | 0 | 47.55 |
+| Runtime, Scheduler, Presentation and migration | 384 | 23 | 1 | 11.23 |
+
+Suites overlap. The live Ollama integration required opt-in. All 23 failure identities and 81 normalized assertion, exception and short trace lines matched the pre-WP-03 log. The 14 Scheduler/Runtime failures comprise one missing `decision_trace` and 13 existing B3-related downstream failures. The other nine comprise eight trusted PlayerSession admission failures and one core example importing desktop code. These remain outstanding.
+
+With controlled candidates, F01-G verified a distinct B3-backed NPC Event, a trusted player Observation, one player message and one ACCEPTED Gateway receipt. F01-H verified a private NPC result with no player send, message or receipt. The extra door existed only in the in-memory fixture. Default natural NPC behavior still requires product experience validation.
+
+### WP-03 accepted file identities
+
+| File | Final SHA-256 |
+|---|---|
+| `src/anchor_desktop/host.py` | `7952439AF8BFEAC933564C0E9CF2241513F14DA6F5EA513321101ADED905E178` |
+| `src/cognitive_world/player/async_coordinator.py` | `EECAEC512F36568B5599C1570A49A1D2A9AB5EB6542D6B0599630F1C0DD7F772` |
+| `src/cognitive_world/player/service.py` | `058AAB733D86D138A019BABF938D375A3F1463A3B3BC527E56C710083AB91E78` |
+| `src/cognitive_world/runtime/agent_scheduler.py` | `54A08E53C214E71294E7344078752CA7D0A66374E0666FD33D0B89F445580220` |
+| `src/cognitive_world/runtime/reconstruction.py` | `13F1A5C05CF2BB1AF2E4E22E69DC42032693AE3055337E0CC9EDFB3F14C98045` |
+| `src/cognitive_world/runtime/runtime.py` | `D615F3FF81A70720B0B7CC0ED0EBA9C2A4EDCE4053515116D6D48D08914A739B` |
+| `tests/test_anchor_new_world_host.py` | `042722CC10E7CBCE28E41D614D0B686449938BDC39BBC8287815488BC778DF9E` |
+| `tests/test_player_vertical_slice.py` | `E8E636BBB8657B47B7D8172120C328E03A3B161120742C707E26FFCD0116B7A1` |
+| `tests/test_runtime_agent_scheduler.py` | `1C51D831D1851E693F1708BB30F23B90E252A3C1FC378EB7CBC3AB95CD9C52B7` |
+
+### WP03-F01 preservation exception
+
+Save-test subprocesses refreshed ten existing Git-ignored bytecode files during remediation. Their original bytes were not restored. Six newly generated caches were removed. Independent re-acceptance used a separate source copy without those caches and preserved all 1,542 opening files. This does not establish byte-for-byte preservation during remediation.
+
+| Ignored file | Before remediation SHA-256 | After remediation SHA-256 |
+|---|---|---|
+| `src/cognitive_world/observation/__pycache__/object_projection.cpython-314.pyc` | `CCD380CBB13E45795ABEAB5A7B42AA9AB2F57D602A7EE8FE20D96968D6612C43` | `D5523AFCFCA44C09BD8FEE57F1D1E46D99D0548FD8766CE535FF989B323287F4` |
+| `src/cognitive_world/runtime/__pycache__/agent_scheduler.cpython-314.pyc` | `41020B53B4B567ED7BC0624A0FDFBDCAB3D7AB740697DA8016B51733320DB1B1` | `580B3A2568702B964C8BA851ED54573970B9B5FA58FDE8AEEC26197F44A7C9D6` |
+| `src/cognitive_world/runtime/__pycache__/cold_restore.cpython-314.pyc` | `C422CAE1582FF1388EB95C69E4F90F7B2BC6B0C5CB842C4D7E408CC8FAF923B6` | `CD8EA0D78D2C3674105BECF49057E24E3208F63179DBA34C0DF29CFD913ADE17` |
+| `src/cognitive_world/runtime/__pycache__/reconstruction.cpython-314.pyc` | `A330B221C768732CAC9712D753B606C0644D444F7305FCCE229DA24D4B5B0A02` | `62CABD2402239D6E0F06FD2D6E4B7D2E928133AD16972D3E4060964230CE478B` |
+| `src/cognitive_world/runtime/__pycache__/recovery.cpython-314.pyc` | `0A02CB15FED2D3FA29E2862CE06E25228F5E18426C19E110AB377415A2932E8B` | `EAF202E0E8C81415079A64FB47F0B72CF4508A5B4F2AAF578C613C3A12644945` |
+| `src/cognitive_world/runtime/__pycache__/runtime.cpython-314.pyc` | `A57AB57C33C3139CF32C145EFAD4FA43AD48561BE9E0DE5EE95FABC9E410C007` | `14EF38EFF16E0463A1138563F2D8B8635E4100C898C1842B4BCBBC0F999433FB` |
+| `src/cognitive_world/runtime/__pycache__/save_manager.cpython-314.pyc` | `79A4A8F0CE7741D6DAA25FFEAB6BFE52957E2A2AA269CA207AA0B18CF348270E` | `E4514496EA787C5BDCBE4D35881D5E373DF38CB1BA2FA96FCE811FD16F3590E4` |
+| `src/cognitive_world/runtime/__pycache__/scheduler.cpython-314.pyc` | `3C4CBE0B236BAE3D679E5A2887F7EB837F0A1E05F9BD1AC919345E3A215C305B` | `2433F62BD233FAE118E644F429D30CE023C5FBC151BC087C9E32B1C2E79CA355` |
+| `tests/__pycache__/test_runtime_reconstruction.cpython-314.pyc` | `81945B4DD68D5E313E675A89A0589810B978EECAAD966D0148A95103CF326441` | `2CF9A98A8843EFCF79610BC737610AFB6BCDDCA359FAF5A377F6DB3817EF1412` |
+| `tests/__pycache__/test_save_restore_end_to_end.cpython-314.pyc` | `F1F3E51B0EF593AE60FF0250309B1EED0B678D58D7FA22BF56F66A47F437D040` | `DD8919FFBB7AA70C233983B56505786C95C25A034F02C200D953E3D9C7DE1AA9` |
+
+### Unchanged authority and evidence limits
+
+Provider instance ownership = UNKNOWN. Server-side execution outcome = UNKNOWN. Provider termination = UNKNOWN. Worker Coverage = UNKNOWN. Executor Termination = UNKNOWN. Actual presentation = UNKNOWN. User confirmation = UNKNOWN.
+
+Production Relay = OPEN. Application Exit = PENDING / UNRESOLVED. Application Exit Veto = UNCONDITIONAL. D3 = PARTIALLY CLOSED. OD-6 = DIRECTION APPROVED ONLY. OD-1 through OD-7 and prior acceptances remain in force. PROVENANCE-UNRESOLVED is preserved.
+
 ## P4.18 — Final independent re-acceptance
 
 The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [OD-5 stranded obligations](ARCHITECTURE.md#p418--od-5-stranded-obligations). This supersedes the P4.18 planning status recorded at P4.17.

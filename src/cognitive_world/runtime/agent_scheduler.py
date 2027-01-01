@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 
 from cognitive_world.runtime.scheduler import (
-    _Batch, _DefaultQueue, _Invocation, _ScheduleHistory, _SchedulerEvidence,
+    _Admission, _Batch, _DefaultQueue, _Failure, _Invocation, _ScheduleHistory, _SchedulerEvidence,
     _SchedulerHistoryReceipt, _consume_batch,
 )
 
@@ -29,6 +29,21 @@ class AgentScheduler:
 
     def _replace_queue(self, queue: list[tuple[int, str]]) -> None:
         self._scheduled_agents = queue
+
+    def _reaction_batch(self, agent_id: str, tick: int, invocation: _Invocation):
+        """Direct one-shot admission. Never align, drain or replace the timed queue."""
+        history = self._history
+        with history.lock:
+            item = _Admission(len(history.admissions), (tick, agent_id), "REACTION")
+            batch = history._prepare_batch(tick, invocation, [item])
+            history.admissions.append(item)
+            history.batches.append(batch)
+            try:
+                history._publish_extraction(batch)
+            except BaseException as error:
+                batch.retire(_Failure.capture(error))
+                raise
+            return batch
 
     def _extract(
         self, current_time: int, invocation: _Invocation | None = None,

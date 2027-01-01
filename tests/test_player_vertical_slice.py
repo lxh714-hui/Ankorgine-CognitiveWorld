@@ -3362,3 +3362,28 @@ def test_p418_retry_paths(p46b_coordinator, monkeypatch, case):
     else:
         assert path("S5").eligibility == "STALE_BINDING" and view.done()
     assert len(submitted) == int(case != "D04") and len(record.retries) == 1
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "missing", "other-owner", "old-event", "other-timeline",
+    "untrusted", "old-session", "old-generation", "multiple", "invalid-first",
+])
+def test_wp03_receipt_selection(case):
+    from types import SimpleNamespace
+
+    permit = SimpleNamespace(session_id="session", restore_generation=2)
+    def receipt(owner="npc", event="parent", timeline="line", origin=("session", 2)):
+        return SimpleNamespace(observer_id=owner, source_event_id=event,
+                               trusted_source_timeline_id=lambda: timeline,
+                               trusted_source_runtime_binding=lambda: origin)
+    valid = receipt()
+    items = {
+        "valid": [valid], "missing": [], "other-owner": [receipt(owner="player")],
+        "old-event": [receipt(event="old")], "other-timeline": [receipt(timeline="branch")],
+        "untrusted": [receipt(timeline=None, origin=None)],
+        "old-session": [receipt(origin=("retired", 2))],
+        "old-generation": [receipt(origin=("session", 1))],
+        "multiple": [valid, receipt()], "invalid-first": [receipt(owner="other"), valid],
+    }[case]
+    selected = PlayerActionService._reaction_observation(items, "npc", "parent", "line", permit)
+    assert selected is (valid if case in {"valid", "multiple", "invalid-first"} else None)

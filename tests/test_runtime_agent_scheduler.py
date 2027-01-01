@@ -161,3 +161,36 @@ def test_agent_reinsertion_preserves_observed_ambiguity(removed_index):
     retained, later = scheduler.responsibility_evidence().batches
     assert retained == first
     assert later.items[0].admission is original[4]
+
+
+@pytest.mark.parametrize("queue", [
+    [], [(1, "npc")], [(5, "player")], [(0, "a"), (0, "a")],
+    [(6, "npc"), (1, "npc"), (3, "player")],
+])
+@pytest.mark.parametrize("failure", [False, True])
+def test_wp03_reaction_never_consumes_timed_work(queue, failure):
+    from cognitive_world.runtime.scheduler import _Invocation, _consume_batch
+
+    scheduler = AgentScheduler(queue)
+    before = scheduler.responsibility_evidence()
+    original = tuple(queue)
+    invocation = _Invocation("world", 3)
+    error = RuntimeError("decision")
+    try:
+        with _consume_batch(scheduler._reaction_batch("npc", 3, invocation)) as batch:
+            with batch.effect(0, "AGENT_TURN", "npc"):
+                if failure:
+                    raise error
+    except RuntimeError as caught:
+        assert failure and caught is error
+    evidence = scheduler.responsibility_evidence()
+    assert scheduler._scheduled_agents is queue and tuple(queue) == original
+    assert evidence.queued == before.queued
+    assert evidence.admissions[:-1] == before.admissions
+    reaction, = evidence.batches
+    item, = reaction.items
+    assert reaction.retired and reaction.invocation is invocation and reaction.tick == 3
+    assert item.admission is evidence.admissions[-1]
+    assert item.admission.source == "REACTION" and item.admission.scheduled == (3, "npc")
+    assert (reaction.failure is not None) == failure
+    assert scheduler.get_due_agents(3) == tuple(a for t, a in sorted(original) if t <= 3)

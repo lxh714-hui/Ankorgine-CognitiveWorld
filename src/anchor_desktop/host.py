@@ -152,6 +152,18 @@ def _install_system_dialogue(runtime,recipients,notification_kinds):
     return principal
 
 
+def _bind_observer(package, runtime, service):
+    if (package.world_id, package.scenario_template_id, package.player_character_key) != (
+            "rain-harbor", "harbor-visit", "traveler"):
+        return
+    session = runtime.context.player_session
+    prefix, sep, role = session.controlled_agent_id.rpartition(":agent:")
+    if sep and role == package.player_character_key:
+        observer = runtime.context.agent_registry.get(prefix + ":agent:observer")
+        if observer is not None and observer.character_id == prefix + ":character:observer":
+            service._reaction_target = (runtime, session, observer)
+
+
 class _SessionCloseSnapshot(NamedTuple):
     state: str
     coordinator_close: str
@@ -454,6 +466,7 @@ def resume_saved_world(
                 changes=[{"environment_id": mechanism_id}],
             ))
             presentation.publish_event(event_id)
+        _bind_observer(package, runtime, service)
         tasks = construct_creation_resource("task_coordinator", PlayerInputTaskCoordinator, service)
         retain_creation_resource("task_executor", tasks._executor)
         agent_contexts = tuple(runtime.cognition_context_provider(agent)
@@ -587,6 +600,7 @@ def start_new_world(
         retain_creation_resource("presentation", presentation)
         for event_id in initial_event_ids:
             presentation.publish_event(event_id)
+        _bind_observer(package, runtime, player_service)
         tasks = construct_creation_resource("task_coordinator", PlayerInputTaskCoordinator, player_service)
         retain_creation_resource("task_executor", tasks._executor)
         return construct_creation_resource("session", NewWorldSession,

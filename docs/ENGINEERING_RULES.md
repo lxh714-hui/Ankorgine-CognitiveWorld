@@ -481,6 +481,13 @@ Never solve a temporary problem by damaging the permanent architecture.
 - Revalidate affected observations. Mark drift `STALE`, preserve `CONFLICT` alongside drift reasons and withdraw unsupported positive blocking findings. Late evidence updates only the matching obligation.
 - Diagnostics must never revive expired grants, take over work, trigger Close, retry, replay, recovery or relay sealing, or authorize release or exit.
 
+### WP-03 bounded reaction safeguards
+
+- Require the original task, formal parent Event and NPC-owned Observation to agree. Exclude the player. Repeated requests, display retries and historical reads grant no additional turn. Preserve queued work, the current tick, original permit and B3 checks.
+- Keep the verified cognition provider shared with the original issuer on restore. Reject substituted dependencies. Never bypass provider identity checks to make a reaction run.
+- Test both authorized and private results through the real decision, Resolution, EventProcessor and Presentation boundaries. Do not manufacture a visible action for a lawful no-action turn or equate a Gateway receipt with screen presentation.
+- For isolated save regressions, disable bytecode writes in child processes as well as the parent and compare ignored files against the opening inventory.
+
 ## Third-Party Implementation Independence
 
 - Public projects and papers may be studied for general architecture ideas, algorithmic principles, and technical trade-offs. Record sources when using them to inform an independent design.

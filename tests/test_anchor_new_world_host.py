@@ -2732,3 +2732,333 @@ def test_p415_f01_conflict_first_seen_on_input_recheck(p413_host, monkeypatch):
     assert row.validity == "CONFLICT" and "input_history" in row.conflicts
     assert {"input_history", "root_changed", "cursor_version"} <= set(row.stale)
     assert row.facts[5] == () and row.facts[6] == first.storage_failures
+
+
+@pytest.mark.parametrize("case", [
+    "normal", "repeat", "read-only", "other-world", "missing", "no-observation",
+    "no-issuer", "agent-budget", "event-budget", "expired", "freeze", "stopped",
+    "turn-failure", "duplicate-observation", "player-substitution", "pending-work",
+])
+def test_wp03_desktop_reaction(case, monkeypatch):
+    world = "clockwork-library" if case == "other-world" else "rain-harbor"
+    session = start_new_world(WorldPackageCatalog(PACKAGES).package(world),
+                              trust=HmacPersistenceTrust(b"reaction-test" * 4),
+                              input_understanding_provider=CandidateInteractionInterpreter(
+                                  observe=case == "read-only"))
+    try:
+        runtime = session.runtime
+        context = runtime.context
+        binding = context.player_session
+        tasks = session.player_tasks
+        service = tasks._service
+        scheduler = context.agent_scheduler
+        tick = context.clock.current_time
+        if case == "pending-work":
+            scheduler.schedule_agent(binding.controlled_agent_id, tick)
+            scheduler.schedule_agent(service._reaction_target[2].agent_id, tick + 1)
+        queue = scheduler.responsibility_evidence().queued
+        events = context.scheduler.responsibility_evidence()
+        original = service._react_to_action
+        calls = []
+        run = runtime.agent_action_loop.run_turn_with_result
+
+        def turn(agent, cognition, decision, **kwargs):
+            calls.append((agent.agent_id, cognition.owner_id, cognition.get_observations()))
+            if case == "turn-failure":
+                raise RuntimeError("controlled NPC failure")
+            return run(agent, cognition, decision, **kwargs)
+
+        def boundary(request, result, history):
+            npc = service._reaction_target[2]
+            if case == "missing":
+                context.agent_registry.remove(npc.agent_id)
+            elif case == "player-substitution":
+                service._reaction_target = (runtime, binding, context.agent_registry.get(
+                    binding.controlled_agent_id))
+            elif case == "no-issuer":
+                runtime.event_processor.action_expectations = None
+            elif case in ("no-observation", "duplicate-observation"):
+                read = context.observation_store.get_by_observer
+                def changed(owner):
+                    items = read(owner)
+                    if owner != npc.agent_id:
+                        return items
+                    return () if case == "no-observation" else items + items
+                monkeypatch.setattr(context.observation_store, "get_by_observer", changed)
+            elif case == "freeze":
+                runtime.freeze_writes()
+                runtime.unfreeze_writes()
+                runtime.start()
+            elif case == "expired":
+                history.binding.cancellation.set()
+            elif case == "stopped":
+                runtime.stop()
+            elif case == "agent-budget":
+                runtime.maximum_agent_actions_this_step = 0
+            elif case == "event-budget":
+                runtime.maximum_events_this_step = 0
+            original(request, result, history)
+            if case == "repeat":
+                original(request, result, history)
+
+        monkeypatch.setattr(runtime.agent_action_loop, "run_turn_with_result", turn)
+        monkeypatch.setattr(service, "_react_to_action", boundary)
+        request = PlayerInputRequest("wp03", binding.session_id, world, "open")
+        handle = tasks.submit_input(request)
+        outcome = tasks.completion(handle).result(timeout=5)
+        assert outcome.outcome_status == ("observed" if case == "read-only" else "resolved")
+        assert tasks.submit_input(request) is handle
+        evidence = scheduler.responsibility_evidence()
+        assert evidence.queued == queue and context.clock.current_time == tick
+        assert context.scheduler.responsibility_evidence() == events
+        expected = case in {"normal", "repeat", "turn-failure", "duplicate-observation", "pending-work"}
+        assert len(calls) == int(expected)
+        assert len(evidence.batches) == int(expected or case in {"agent-budget", "event-budget"})
+        if expected:
+            (agent_id, owner, observations), = calls
+            assert owner == agent_id != binding.controlled_agent_id
+            assert owner.endswith(":agent:observer")
+            assert all(o.observer_id == owner for o in observations)
+            parent = service._requests["wp03"][1]
+            assert any(o.source_event_id == parent.id for o in observations)
+            batch, = evidence.batches
+            assert batch.retired and batch.invocation.generation == runtime.write_fence.restore_generation
+            item, = batch.items
+            assert item.effects[0].stage == "AGENT_TURN"
+            assert (item.effects[0].failure is not None) == (case == "turn-failure")
+            assert item.preparation_failure is None
+            assert item.continuation_failure is None
+            assert all(effect.failure is None for effect in item.effects[1:])
+            facts, _ = tasks._by_handle[handle.value].provider_history.request_snapshot()
+            trigger, = [fact for fact in facts if fact.stage == "npc_trigger"]
+            assert trigger.parent_id == parent.id
+            assert not any(f.stage == "npc_reaction" and f.state == "RAISED" for f in facts)
+            if case == "normal":
+                # A genuine decision may end without a confirmed world effect.
+                assert item.downstream_event is None
+                assert not any(f.stage == "npc_output" for f in facts)
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def wp03_restored(tmp_path, request):
+    """Cold load through a second manager. No persisted product resources are edited."""
+    from dataclasses import replace
+    from cognitive_world.content.models import MechanismTemplate
+
+    package = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    if getattr(request, "param", None) == "second-door":
+        # Give the two actors distinct, observable operations in the same room.
+        locations = list(package.proposal.locations)
+        locations[0] = replace(locations[0], mechanisms=locations[0].mechanisms + (
+            MechanismTemplate("aux-door", "door"),
+        ))
+        package = replace(package, proposal=replace(package.proposal, locations=tuple(locations)))
+    trust = HmacPersistenceTrust(b"wp03-cold-reaction" * 4)
+    manager = SaveManager(tmp_path / "saves", trust=trust, codec=scenario_snapshot_codec())
+    first = start_new_world(package, trust=trust,
+                            input_understanding_provider=CandidateInteractionInterpreter())
+    try:
+        old_permit = first.runtime.write_fence.capture()
+        saved = manager.create_manual_save(
+            runtime=first.runtime, cognition=first.cognition, memory_store=first.memory_store,
+            agent_contexts=first.agent_contexts,
+        )
+    finally:
+        first.close()
+    session = resume_saved_world(
+        package, manager=SaveManager(manager.root, trust=trust, codec=scenario_snapshot_codec()),
+        save_id=saved.save_id, timeline_id=saved.timeline_id, trust=trust,
+        input_understanding_provider=CandidateInteractionInterpreter(),
+    )
+    try:
+        assert session.runtime.write_fence.session_id != old_permit.session_id
+        yield session, old_permit
+    finally:
+        session.close()
+
+
+def _wp03_action(session):
+    context = session.runtime.context
+    tasks = session.player_tasks
+    request = PlayerInputRequest("cold-action", context.player_session.session_id,
+                                 session.package.world_id, "Open the observed door")
+    handle = tasks.submit_input(request)
+    assert tasks.completion(handle).result(timeout=5).outcome_status == "resolved"
+    parent = session.player_service._requests[request.request_id][1]
+    assert parent.has_trusted_source("resolution")
+    return request, handle, parent
+
+
+def _wp03_turn(session):
+    runtime = session.runtime
+    batch, = runtime.context.agent_scheduler.responsibility_evidence().batches
+    assert batch.retired and batch.failure is None
+    assert batch.invocation.session_id == runtime.write_fence.session_id
+    assert batch.invocation.generation == runtime.write_fence.restore_generation
+    item, = batch.items
+    assert item.preparation_failure is None and item.continuation_failure is None
+    assert item.effects[0].stage == "AGENT_TURN" and item.effects[0].outcome == "RETURNED"
+    assert item.effects[0].target.agent_id.endswith(":agent:observer")
+    return item
+
+
+def test_wp03_f01_a_restored_observer_turn(wp03_restored):
+    session, _ = wp03_restored
+    context = session.runtime.context
+    assert not context.agent_scheduler.responsibility_evidence().batches
+    _, _, parent = _wp03_action(session)
+    owner = _wp03_turn(session).effects[0].target.agent_id
+    assert owner != context.player_session.controlled_agent_id
+    assert any(o.source_event_id == parent.id and o.has_trusted_provenance()
+               for o in context.observation_store.get_by_observer(owner))
+
+
+def test_wp03_f01_b_checked_provider_and_original_issuer(wp03_restored):
+    session, _ = wp03_restored
+    runtime = session.runtime
+    issuer = runtime.event_processor.action_expectations
+    assert issuer is runtime.agent_action_loop.agent_turn.action_expectation_issuer
+    assert issuer is runtime.agent_action_loop.action_resolution_flow.action_expectations
+    assert issuer.context_provider is runtime.cognition_context_provider
+    assert issuer.processor is runtime.event_processor and issuer.fence is runtime.write_fence
+    agent = session.player_service._reaction_target[2]
+    assert issuer.context_provider(agent).memory_store is session.memory_store
+    from copy import deepcopy
+    wrong = deepcopy(agent)
+    wrong.character_id = "unverified"
+    with pytest.raises(PermissionError):
+        issuer.context_provider(wrong)
+
+
+def test_wp03_f01_c_replaced_provider_rejected(wp03_restored, monkeypatch):
+    session, _ = wp03_restored
+    runtime = session.runtime
+    provider = runtime.cognition_context_provider
+    monkeypatch.setattr(runtime, "cognition_context_provider", lambda agent: provider(agent))
+    _wp03_action(session)
+    assert runtime.event_processor.action_expectations.context_provider is provider
+    assert not runtime.context.agent_scheduler.responsibility_evidence().batches
+
+
+def test_wp03_f01_d_no_replay_after_restore(wp03_restored):
+    session, _ = wp03_restored
+    request, handle, _ = _wp03_action(session)
+    tasks = session.player_tasks
+    before = session.runtime.context.event_history.get_events()
+    assert tasks.submit_input(request) is handle
+    tasks.completion(handle).result(timeout=5)
+    assert session.runtime.context.event_history.get_events() == before
+    _wp03_turn(session)
+
+
+def test_wp03_f01_e_old_permit_cannot_admit(wp03_restored, monkeypatch):
+    from dataclasses import replace
+    from cognitive_world.player.task_context import PlayerTaskAborted
+
+    session, old = wp03_restored
+    runtime = session.runtime
+    react = runtime._react_once
+    errors = []
+
+    def old_permit(agent, observation, binding):
+        try:
+            return react(agent, observation, replace(binding, permit=old))
+        except PlayerTaskAborted as error:
+            errors.append(error.status)
+            raise
+
+    monkeypatch.setattr(runtime, "_react_once", old_permit)
+    _wp03_action(session)
+    assert errors == ["stale"]
+    assert not runtime.context.agent_scheduler.responsibility_evidence().batches
+
+
+def test_wp03_f01_f_restored_queues_and_clock(wp03_restored):
+    session, _ = wp03_restored
+    context = session.runtime.context
+    tick = context.clock.current_time
+    scheduler = context.agent_scheduler
+    scheduler.schedule_agent(context.player_session.controlled_agent_id, tick)
+    scheduler.schedule_agent(session.player_service._reaction_target[2].agent_id, tick + 1)
+    before = scheduler.responsibility_evidence().queued
+    events = context.scheduler.responsibility_evidence()
+    _wp03_action(session)
+    _wp03_turn(session)
+    assert scheduler.responsibility_evidence().queued == before
+    assert context.scheduler.responsibility_evidence() == events
+    assert context.clock.current_time == tick
+
+
+class _WP03ObservedChoice:
+    """Supply only a candidate. B3, decision, resolution and visibility remain real."""
+
+    def __init__(self, move):
+        self.move = move
+
+    def generate(self, situation):
+        from cognitive_world.decision.autonomous import ActionCandidate, _candidate
+
+        if self.move:
+            route = next(a for a in situation.affordances if a.domain == "passage_traversal")
+            return (_candidate(
+                situation, index=0, goal=situation.goals[0], intent="Move",
+                target=route.target_ref, method=route.method_hint,
+                required_capabilities=route.required_capabilities, preconditions=(),
+                steps=(route.method_hint,), expected_result="Attempt movement.",
+                uncertainties=(), estimated_risk=.1, commitment=.5,
+                strategy="observed_affordance_goal_match",
+            ),)
+        doors = [f for f in situation.observed_facts if f.predicate == "door_open"]
+        opened = {f.subject_ref for f in doors if f.value == "True"}
+        door = next(f for f in doors if f.subject_ref not in opened)
+        return (ActionCandidate(
+            "open", situation.owner_id, situation.goals[0].goal_id, "Open",
+            "object:" + door.subject_ref, "push open the door", (), ("manual_manipulation",),
+            (), ("push open the door",), "Adjudicate the attempt.", (), .1, .1, .5,
+            (door.percept_id,), "content",
+        ),)
+
+
+def _wp03_child(session, move):
+    session.runtime.agent_decision.candidate_policy = _WP03ObservedChoice(move)
+    _, handle, parent = _wp03_action(session)
+    item = _wp03_turn(session)
+    assert [(e.stage, e.outcome) for e in item.effects] == [
+        ("AGENT_TURN", "RETURNED"), ("EVENT_DISPATCH", "RETURNED"),
+    ]
+    child = item.downstream_event
+    context = session.runtime.context
+    assert child.id != parent.id and child.has_trusted_source("resolution")
+    assert child.metadata.get("action_expectation_id")
+    assert context.event_history.get_event(child.id) == child
+    assert item.canonical_commitment == "PRESENT" and item.delivery == "OBSERVATIONS_COMPLETE"
+    facts, _ = session.player_tasks._by_handle[handle.value].provider_history.request_snapshot()
+    assert not any(f.stage == "npc_reaction" and f.state == "RAISED" for f in facts)
+    outputs = [f.state for f in facts if f.stage == "npc_output"]
+    owners = {o.observer_id for o in context.observation_store.all()
+              if o.source_event_id == child.id and o.has_trusted_provenance()}
+    messages = [m for m in session.output.messages_for(context.player_session.player_id)
+                if child.id in m.source_event_ids]
+    receipts = [r for r in session.output.delivery_evidence()[0] if child.id in r.event_ids]
+    return owners, outputs, messages, receipts
+
+
+@pytest.mark.parametrize("wp03_restored", ["second-door"], indirect=True)
+def test_wp03_f01_g_authorized_delivery(wp03_restored):
+    session, _ = wp03_restored
+    owners, outputs, messages, receipts = _wp03_child(session, move=False)
+    binding = session.runtime.context.player_session
+    assert binding.controlled_agent_id in owners
+    assert outputs == ["ENTERED", "RETURNED"]
+    assert len(messages) == 1 and messages[0].content
+    receipt, = receipts
+    assert receipt.outcome == "ACCEPTED" and receipt.recipient_id == binding.player_id
+
+
+def test_wp03_f01_h_private_result_not_delivered(wp03_restored):
+    session, _ = wp03_restored
+    owners, outputs, messages, receipts = _wp03_child(session, move=True)
+    assert owners == {session.player_service._reaction_target[2].agent_id}
+    assert not outputs and not messages and not receipts

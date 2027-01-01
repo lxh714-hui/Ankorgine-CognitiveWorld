@@ -1470,6 +1470,14 @@ The Application reads evidence reachable through existing component roots. The o
 
 [Independent re-acceptance and limits](REPOSITORY_STATUS.md#p418--final-independent-re-acceptance)
 
+## WP-03 — One bounded NPC turn
+
+In Gray Domain Beyond (`rain-harbor`), both new and restored desktop Sessions bind the non-player `observer` separately from the controlled `traveler`. A fresh formal player dispatch must return with a matching canonical Resolution Event, complete processing and a trusted Observation for that NPC from the original Event, Timeline, Runtime Session and generation. The service admits at most one reaction per Timeline and Event in its lifetime.
+
+AgentScheduler records a separate single-item batch. Runtime uses the original task permit and current tick without advancing time or extracting timed work. AgentTurn uses the NPC's own cognition. A turn may end without a confirmed Event. Confirmed effects follow Resolution and EventProcessor. Player delivery additionally requires the player's own authorized Observation and the existing Presentation visibility, validation and safety checks.
+
+WP03-F01 keeps the original B3 issuer. During staged reconstruction, the verified provider wrapper becomes the common provider of Runtime and issuer only after validating the original bindings and reconstructed character contexts. Runtime still rejects a provider mismatch.
+
 ## C-Extensible V1 — internal failure aggregation
 
 `runtime.failure_aggregate` provides frozen `FailureEntry` associations (caller

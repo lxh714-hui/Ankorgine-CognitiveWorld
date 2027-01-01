@@ -274,6 +274,8 @@ class PlayerActionService:
         resolution_flow.expectation_origin = "player"
         self.presentation = PresentationPipeline.for_runtime(context, output)
         self.world_id = world_id
+        self._reaction_target = None
+        self._reacted_events = set()
         self._requests: dict[str, tuple[str, object | None, PlayerActionOutcome | None]] = {}
         self._request_lock = RLock()
         self._input_history_lock = RLock()
@@ -799,6 +801,64 @@ class PlayerActionService:
                 _history.note("parent_result", "NO_EVENT")
             _history.note("result", result.status)
             return result
+
+    @staticmethod
+    def _reaction_observation(items, agent_id, event_id, timeline, permit):
+        return next((item for item in items
+                     if item.observer_id == agent_id and item.source_event_id == event_id
+                     and item.trusted_source_timeline_id() == timeline
+                     and item.trusted_source_runtime_binding() == (
+                         permit.session_id, permit.restore_generation)), None)
+
+    def _react_to_action(self, request, result, history):
+        """Only a fresh parent dispatch on this task can spend its reaction."""
+        with self._request_lock:
+            binding = active_player_task()
+            if (self._reaction_target is None or binding is None or history.service is not self
+                    or history.request is not request or history.binding.permit is not binding.permit):
+                return
+            runtime, session, agent = self._reaction_target
+            context = self.context
+            entry = self._requests.get(request.request_id)
+            if (runtime.context is not context or runtime.event_processor is not self.processor
+                    or session is not context.player_session or session.session_id != request.session_id
+                    or self._actor() != binding.actor_id or binding.actor_id == agent.agent_id
+                    or request.world_id != self.world_id
+                    or getattr(context.agent_registry.get(agent.agent_id), "character_id", None) != agent.character_id
+                    or entry is None or entry[2] is not result or entry[1] is None):
+                return
+            event = entry[1]
+            events = context.event_history
+            key = (events.timeline_id, event.id)
+            if (key in self._reacted_events or not event.has_trusted_source("resolution")
+                    or events.get_event(event.id) != event
+                    or events.get_processing_status(event.id) is not EventProcessingStatus.COMPLETE
+                    or not any(f.stage == "parent_dispatch" and f.state == "RETURNED"
+                               and f.target == id(event) and f.canonical == "PRESENT"
+                               and f.processing == "COMPLETE" and not f.late
+                               for f in history.request_snapshot()[0])):
+                return
+            permit = binding.permit
+            observation = self._reaction_observation(
+                context.observation_store.get_by_observer(agent.agent_id), agent.agent_id,
+                event.id, events.timeline_id, permit,
+            )
+            if observation is None:
+                return
+            binding.check()
+            self._reacted_events.add(key)
+            history.note("npc_trigger", "BOUND", observation, event)
+            turn = runtime._react_once(agent.agent_id, observation, binding)
+            if turn is not None and turn.event_committed and turn.event_id:
+                binding.check()
+                with runtime.player_session_commit_scope(session, binding.actor_id):
+                    visible = self._reaction_observation(
+                        context.observation_store.get_by_observer(binding.actor_id),
+                        binding.actor_id, turn.event_id, events.timeline_id, permit,
+                    )
+                    if visible is not None:
+                        _input_step(history, "npc_output", self.presentation.publish_event,
+                                    turn.event_id, target=visible, parent=event)
 
     def _submit_input_locked(self, request: PlayerInputRequest, history) -> PlayerActionOutcome:
         if not isinstance(request, PlayerInputRequest):

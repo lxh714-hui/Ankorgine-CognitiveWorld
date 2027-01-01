@@ -496,9 +496,24 @@ class IsolatedRuntimeReconstructionFactory:
                     or inputs.memory_store.write_fence is not inputs.write_fence):
                 raise PermissionError("canonical cognition and Memory Stores are not bound to the staged fence")
             return cognition_context
-        runtime.cognition_context_provider = checked_provider
         for agent in actual_agents:
             checked_provider(agent)
+
+        # The staged Runtime is still private. Only wrap the original B3
+        # provider, never adopt a replacement or repair a foreign issuer.
+        from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
+        b3 = processor.action_expectations
+        if (type(b3) is not ActionExpectationIssuer
+                or b3 is not loop.agent_turn.action_expectation_issuer
+                or b3 is not loop.action_resolution_flow.action_expectations
+                or b3.context is not context or b3.processor is not processor
+                or b3.history is not inputs.event_history or b3.clock is not inputs.clock
+                or b3.trust is not trust or b3.fence is not inputs.write_fence
+                or b3.context_provider is not provider
+                or runtime.cognition_context_provider is not provider):
+            raise PermissionError("staged B3 issuer does not match the original Runtime provider")
+        runtime.cognition_context_provider = checked_provider
+        b3.context_provider = checked_provider
 
     @staticmethod
     def _validate_no_active_aliases(

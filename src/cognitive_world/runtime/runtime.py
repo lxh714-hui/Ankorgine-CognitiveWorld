@@ -615,6 +615,50 @@ class SimulationRuntime:
                 for item in due_events
             )
 
+        return self._run_agent_batch(
+            batches, invocation, current_time, committed_events, dispatch_results,
+            turn_records, scheduled_records, content_findings,
+        )
+
+    def _react_once(self, agent_id, observation, binding):
+        """Use the originating task permit; no tick, due extraction or ambient runner."""
+        binding.check()
+        fence = self.write_fence
+        permit = binding.permit
+        session = self.context.player_session
+        from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
+        self._validate_processor_dependencies()
+        issuer = self.event_processor.action_expectations
+        if (not self.running or binding.fence is not fence or fence.current_permit() is not permit
+                or self.context.event_history.requires_recovery()
+                or session is None or session.session_id != binding.player_session_id
+                or agent_id == session.controlled_agent_id or type(issuer) is not ActionExpectationIssuer
+                or issuer.context is not self.context or issuer.fence is not fence
+                or issuer.processor is not self.event_processor
+                or issuer.history is not self.context.event_history
+                or issuer.context_provider is not self.cognition_context_provider
+                or observation.observer_id != agent_id
+                or observation.trusted_source_timeline_id() != self.context.event_history.timeline_id
+                or observation.trusted_source_runtime_binding() != (
+                    permit.session_id, permit.restore_generation)
+                or self.agent_action_loop.agent_turn.action_expectation_issuer is not issuer
+                or self.agent_action_loop.action_resolution_flow.action_expectations is not issuer):
+            return None
+        # The short admission check ends before cognition. Every subsequent
+        # write still uses the original operation's generation fence.
+        with self.player_session_commit_scope(session, binding.actor_id):
+            tick = self.context.clock.current_time
+        records = []
+        with ExitStack() as batches:
+            self._run_agent_batch(
+                batches, _Invocation(permit.session_id, permit.restore_generation),
+                tick, 0, [], records, [], [], reaction=(agent_id, observation, binding),
+            )
+        return records[0] if records else None
+
+    def _run_agent_batch(self, batches, invocation, current_time, committed_events,
+                         dispatch_results, turn_records, scheduled_records,
+                         content_findings, *, reaction=None):
         if self.agent_action_loop is not None:
             agent_turn = getattr(self.agent_action_loop, "agent_turn", None)
             if agent_turn is not None and hasattr(agent_turn, "write_fence"):
@@ -632,11 +676,12 @@ class SimulationRuntime:
             if self.agent_decision is None:
                 raise RuntimeError("An agent_decision is required for Agent turns")
 
-            self._bind_cross_agent_goal_projection(current_time)
-
-            agent_batch = batches.enter_context(
-                _consume_batch(agent_scheduler._extract(current_time, invocation))
-            )
+            if reaction is None:
+                self._bind_cross_agent_goal_projection(current_time)
+                batch = agent_scheduler._extract(current_time, invocation)
+            else:
+                batch = agent_scheduler._reaction_batch(reaction[0], current_time, invocation)
+            agent_batch = batches.enter_context(_consume_batch(batch))
             selected: dict[str, int] = {}
             if agent_batch is not None:
                 for index, item in enumerate(agent_batch.items):
@@ -685,6 +730,12 @@ class SimulationRuntime:
                         and callable(getattr(item, "has_trusted_provenance", None))
                         and item.has_trusted_provenance()
                     )
+                    if reaction is not None:
+                        reaction[2].check()
+                        if (cognition_context.owner_id != agent_id or reaction[1] not in observations
+                                or agent_id == self.context.player_session.controlled_agent_id):
+                            agent_batch.update(occurrence_index, disposition="INELIGIBLE")
+                            continue
                     observation_ids = tuple(item.observation_id for item in observations)
                     agent_turn = getattr(self.agent_action_loop, "agent_turn", None)
                     cognitive_runtime = getattr(agent_turn, "cognitive_runtime", None)
@@ -785,6 +836,8 @@ class SimulationRuntime:
                                 and isinstance(self.agent_action_loop, AgentActionLoop)
                                 and accepts_npc_dialogue):
                             run_options["npc_dialogue_service"] = self.npc_dialogue_service
+                        if reaction is not None:
+                            reaction[2].check()
                         with agent_batch.effect(occurrence_index, "AGENT_TURN", agent):
                             execution = run_result(
                                 agent, cognition_context, turn_decision, **run_options
@@ -877,6 +930,8 @@ class SimulationRuntime:
                                 # Keep the authoritative Event append and its
                                 # derived transient feedback inside the same
                                 # fence lock used by snapshot_scope().
+                                if reaction is not None:
+                                    reaction[2].check()
                                 with self.write_fence.commit_scope():
                                     try:
                                         dispatch_results.append(
@@ -910,6 +965,8 @@ class SimulationRuntime:
                                     ))
                                     if self.context.event_history.requires_recovery():
                                         self.stop()
+                                        if reaction is not None:
+                                            return tuple(dispatch_results)
                                         self.last_agent_turn_results = tuple(turn_records)
                                         self.last_scheduled_event_results = tuple(scheduled_records)
                                         self.last_content_expansion_results = ()
@@ -930,11 +987,15 @@ class SimulationRuntime:
                     ))
                     if self.context.event_history.requires_recovery() or self.write_fence.recovery_required:
                         self.stop()
+                        if reaction is not None:
+                            return tuple(dispatch_results)
                         self.last_agent_turn_results = tuple(turn_records)
                         self.last_scheduled_event_results = tuple(scheduled_records)
                         self.last_content_expansion_results = ()
                         return tuple(dispatch_results)
 
+        if reaction is not None:
+            return tuple(dispatch_results)
         self.last_agent_turn_results = tuple(turn_records)
         self.last_scheduled_event_results = tuple(scheduled_records)
         if self.proactive_content_expansion is not None and content_findings:
