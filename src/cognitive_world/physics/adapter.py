@@ -151,53 +151,56 @@ class StateTransitionResolutionEngine(ResolutionEngine):
         )
 
 
+def current_update(event, world_state, event_history):
+    from cognitive_world.event.environment import _validate_resolution_summary
+
+    if not event.has_trusted_source("resolution"):
+        raise PermissionError("Resolution source required")
+    _validate_resolution_summary(event, effect_present=True)
+    if len(event.changes) != 2:
+        raise ValueError("one physical effect required")
+    effect = event.changes[1]
+    if type(effect) is not dict or set(effect) != {
+        "effect_type",
+        "actor_id",
+        "target_id",
+        "operation",
+        "rule_id",
+        "tick",
+        "reads",
+        "delta",
+    }:
+        raise ValueError("closed physical effect required")
+    if (
+        effect["effect_type"] != "physical_state_transition_v1"
+        or effect["tick"] != event.simulation_tick
+    ):
+        raise PermissionError("physical effect tick/type mismatch")
+    request = InteractionRequest(
+        effect["actor_id"], effect["target_id"], effect["operation"]
+    )
+    # EventFactory's issued result binds these effects to the exact Attempt;
+    # capture rechecks current capabilities, reach, rule and state evidence.
+    captured = capture(world_state, event_history, request)
+    if captured is None:
+        raise PermissionError("physical context no longer available")
+    context, reads = captured
+    if reads != effect["reads"] or context.rule.rule_id != effect["rule_id"]:
+        raise PermissionError("stale physical read evidence")
+    expected = BooleanTransitionEngine().evaluate(request, context)
+    if expected.status != "changed" or expected.delta != effect["delta"]:
+        raise PermissionError("physical delta is not justified")
+    delta = expected.delta
+    entity = world_state.get_entity(delta.entity_id)
+    state = dict(entity.state)
+    state["physical"] = delta.replacement
+    entity = replace(entity, state=state)
+    return WorldUpdate("entities", "update", {entity.id: entity})
+
+
 class PhysicalTransitionHandler(EventHandler):
     def handle_with_world_state(self, event, world_state):
-        from cognitive_world.event.environment import _validate_resolution_summary
-
-        if not event.has_trusted_source("resolution"):
-            raise PermissionError("Resolution source required")
-        _validate_resolution_summary(event, effect_present=True)
-        if len(event.changes) != 2:
-            raise ValueError("one physical effect required")
-        effect = event.changes[1]
-        if type(effect) is not dict or set(effect) != {
-            "effect_type",
-            "actor_id",
-            "target_id",
-            "operation",
-            "rule_id",
-            "tick",
-            "reads",
-            "delta",
-        }:
-            raise ValueError("closed physical effect required")
-        if (
-            effect["effect_type"] != "physical_state_transition_v1"
-            or effect["tick"] != event.simulation_tick
-        ):
-            raise PermissionError("physical effect tick/type mismatch")
-        request = InteractionRequest(
-            effect["actor_id"], effect["target_id"], effect["operation"]
-        )
-        # EventFactory's issued result binds these effects to the exact Attempt;
-        # capture rechecks current capabilities, reach, rule and state evidence.
-        processor = self.processor
-        captured = capture(world_state, processor.event_history, request)
-        if captured is None:
-            raise PermissionError("physical context no longer available")
-        context, reads = captured
-        if reads != effect["reads"] or context.rule.rule_id != effect["rule_id"]:
-            raise PermissionError("stale physical read evidence")
-        expected = BooleanTransitionEngine().evaluate(request, context)
-        if expected.status != "changed" or expected.delta != effect["delta"]:
-            raise PermissionError("physical delta is not justified")
-        delta = expected.delta
-        entity = world_state.get_entity(delta.entity_id)
-        state = dict(entity.state)
-        state["physical"] = delta.replacement
-        entity = replace(entity, state=state)
-        return WorldUpdate("entities", "update", {entity.id: entity})
+        return current_update(event, world_state, self.processor.event_history)
 
     def observable_facts_with_world_state(self, event, update, world_state):
         from .observation import result_draft

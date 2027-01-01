@@ -63,6 +63,8 @@ class RuntimeWriteFence:
         self._commit_thread: int | None = None
         self._commit_depth = 0
         self._session_runtime = None
+        self._activation_owner = None
+        self._failed_activation_owner = None
 
     def bind_session_runtime(self, runtime) -> None:
         """Bind one Runtime owner; the fence holds no Session validity copy."""
@@ -391,6 +393,11 @@ class RuntimeWriteFence:
             self._coordinator_frozen = False
             self._frozen = True
 
+    def _reject_nested_activation(self) -> None:
+        with self._lock:
+            if self._activation_owner is not None:
+                raise PermissionError("candidate activation is already in progress")
+
     def _activate_staged_and_publish(self, authority: object, publish, *, validate=None) -> None:
         """Activate only while holding the fence lock across publication.
 
@@ -405,13 +412,31 @@ class RuntimeWriteFence:
         if validate is not None and not callable(validate):
             raise TypeError("publication validator must be callable")
         with self._lock:
+            self._reject_nested_activation()
             if (not self._staged_only or not self._frozen or self._retired
                     or self._commit_depth):
                 raise PermissionError("Runtime is not an activatable staged instance")
             # The final staged check and publication share this lock. No
             # fence-governed writer can enter between verification and swap.
-            if validate is not None:
-                validate()
+            owner = object()
+            self._activation_owner = owner
+            self._failed_activation_owner = None
+            generation = self._generation
+            try:
+                if validate is not None:
+                    validate()
+                if (self._activation_owner is not owner or self._generation != generation
+                        or not self._staged_only or not self._frozen or self._retired):
+                    raise PermissionError("candidate activation ownership changed")
+                self._finish_owned_activation(owner, publish)
+            finally:
+                self._activation_owner = None
+
+    def _finish_owned_activation(self, owner, publish):
+        # Called only under the existing fence, after final callback validation.
+        with self._lock:
+            if owner is None or self._activation_owner is not owner:
+                raise PermissionError("candidate activation has no current owner")
             self._generation += 1
             self.session_id = str(uuid4())
             self._staged_only = False
@@ -419,6 +444,7 @@ class RuntimeWriteFence:
             try:
                 publish()
             except BaseException:
+                self._failed_activation_owner = owner
                 self._frozen = True
                 self._staged_only = True
                 self._generation += 1

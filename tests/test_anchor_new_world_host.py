@@ -1623,173 +1623,1112 @@ def test_failed_desktop_restore_does_not_publish_and_healthy_retry_succeeds(tmp_
     finally:
         gateway.close()
 
-# Session Authority integration: retain real Host entry points and admission.
+
 @pytest.fixture
-def host_session_entry(tmp_path):
-    package = WorldPackageCatalog(PACKAGES).package("clockwork-library")
-    trust = HmacPersistenceTrust(b"session-host-integration-key" * 4)
-    manager = SaveManager(tmp_path / "session-host", trust=trust,
-                          codec=scenario_snapshot_codec())
-    old = start_new_world(package, trust=trust)
+def p413_host(qtbot, tmp_path):
+    from anchor_desktop.app import MainWindow
+
+    host = DesktopProductGateway(
+        PACKAGES, trust_supplier=lambda: HmacPersistenceTrust(b"delivery-test-key" * 4),
+        input_understanding_provider=CandidateInteractionInterpreter(observe=True),
+        saves_root=tmp_path / "saves",
+    )
+    window = MainWindow(host)
+    qtbot.addWidget(window)
     try:
-        saved = manager.create_manual_save(runtime=old.runtime,
-            cognition=old.cognition, memory_store=old.memory_store,
-            agent_contexts=old.agent_contexts)
-        old_binding = old.runtime.context.player_session
-        old.runtime.invalidate_player_session(reason="leave_world")
+        host.begin_world("rain-harbor")
+        host._entry.result(timeout=5)
+        assert host.entry_status().state == "ready"
+        yield host, window
     finally:
-        old.close()
-    def enter(entry, selected_package=None):
-        selected_package = selected_package or package
-        if entry == "new":
-            return start_new_world(selected_package, trust=trust)
-        return resume_saved_world(selected_package, manager=manager,
-            save_id=saved.save_id, timeline_id=saved.timeline_id, trust=trust)
-    return enter, package, manager, saved, old.runtime, old_binding
+        host.close()
 
 
-def _assert_host_session_authority(session, admissions):
-    from cognitive_world.content.runtime import ScenarioRuntimeState
-    from cognitive_world.runtime.context import PlayerSessionBinding
-    runtime = session.runtime
-    canonical, valid, suspended, pending = runtime.session_authority_snapshot()
-    assert type(canonical) is PlayerSessionBinding
-    assert canonical is runtime.context.player_session
-    assert valid and suspended == frozenset() and not pending
-    assert runtime._session_initialization == "complete"
-    assert runtime._session_fence is runtime.write_fence
-    assert runtime.write_fence._session_runtime is runtime
-    assert runtime.event_processor.write_fence is runtime.write_fence
-    assert runtime.agent_action_loop.write_fence is runtime.write_fence
-    admission, target = admissions[0]
-    assert target is runtime
-    assert admission._runtime is runtime and admission._context is runtime.context
-    assert admission._fence is runtime.write_fence
-    assert admission._binding is canonical and admission._registry is runtime.context.agent_registry
-    assert admission._used
-    state, = (value for value in runtime.context.world_state.facts.values()
-              if type(value) is ScenarioRuntimeState)
-    prefix = f"{state.world_id}:{state.instance_id}"
-    assert canonical.controlled_agent_id == f"{prefix}:agent:{session.package.player_character_key}"
-    actor = runtime.context.agent_registry.get(canonical.controlled_agent_id)
-    assert actor.character_id == f"{prefix}:character:{session.package.player_character_key}"
-    assert runtime.context.world_state.entities[actor.agent_id].id == actor.agent_id
-    assert runtime.cognition_context_provider(actor).owner_id == actor.agent_id
-    with runtime.write_fence.operation(), runtime.player_session_commit_scope(canonical, actor.agent_id):
-        pass
+def _p413_stage(window):
+    window.navigate("stage", {"world_id": "rain-harbor"})
+    page = window.stack.currentWidget()
+    page.opening.timer.stop()
+    return page
 
 
-@pytest.mark.parametrize("entry", ["new", "cold"])
-def test_host_entry_establishes_exact_session_authority(monkeypatch, host_session_entry, entry):
-    from cognitive_world.runtime.context import _PlayerSessionAdmission
-    enter, _, manager, saved, old, old_binding = host_session_entry
-    records = []
-    consume = _PlayerSessionAdmission._consume
-    def observe(admission, runtime):
-        records.append((admission, runtime))
-        return consume(admission, runtime)
-    monkeypatch.setattr(_PlayerSessionAdmission, "_consume", observe)
-    session = enter(entry)
+def _p413_observe(host):
+    request_id = host.submit_input("查看周围")
+    session = host._active
+    snapshot = session.player_tasks.completion(host._handles[request_id]).result(timeout=5)
+    assert snapshot.outcome_status == "observed"
+    return request_id
+
+
+def test_p413_initial_filter_and_later_observation_are_distinct(p413_host):
+    host, window = p413_host
+    original = _p413_observe(host)
+    page = _p413_stage(window)
+    initial = page.delivery_evidence()
+    skipped = initial.items[1:]
+    assert {item.item.kind for item in skipped} == {"fact", "observation"}
+    assert all(item.received and item.state == "SKIPPED_STARTUP" and not item.content_ready
+               for item in skipped)
+    assert {item.item.source.request_id for item in skipped if item.item.kind == "observation"} == {original}
+    page.opening.finish()
+    page.input_area.setPlainText("查看周围")
+    page.submit_action()
+    page._task_timer.stop()
+    second = page._pending_request
+    assert host._active.player_tasks.completion(host._handles[second]).result(timeout=5).outcome_status == "observed"
+    page._poll_task()
+    history = window.delivery_evidence()[0]
+    assert history.items[1:len(initial.items)] == skipped
+    delivered = history.items[len(initial.items):]
+    assert len(delivered) > 1
+    assert all(item.state == "DELIVERED_TO_PAGE" for item in delivered)
+    assert all(item.item.source.request_id == second for item in delivered)
+    assert [item.item.ordinal for item in delivered] == list(range(len(delivered)))
+    assert len({item.component for item in delivered}) == len(delivered)
+    assert delivered[0].item.source is delivered[1].item.source
+    assert delivered[0].item.source.acceptance is not skipped[-1].item.source.acceptance
+    assert history.reads[-1].before[3] == 1 and history.reads[-1].after[3] == 2
+    assert host.read_display() == ()
+    assert host.delivery_evidence().reads[-1].outcome == "EMPTY"
+
+
+def test_p413_queued_observation_has_no_early_receipt(p413_host):
+    host, window = p413_host
+    page = _p413_stage(window)
+    request_id = _p413_observe(host)
+    assert page._append_display()
+    queued = [r for r in page.delivery_evidence().items if r.item.kind == "observation"]
+    assert queued and all(r.state == "QUEUED" and not r.content_ready for r in queued)
+    page._reveal_initial()
+    delivered = [r for r in page.delivery_evidence().items if r.item.kind == "observation"]
+    assert all(r.state == "DELIVERED_TO_PAGE" and r.item.source.request_id == request_id
+               for r in delivered)
+    assert [r.item for r in delivered] == [r.item for r in queued]
+
+
+def test_p413_zero_message_result_is_retained_without_a_page_item(p413_host):
+    host, window = p413_host
+    page = _p413_stage(window)
+    before = page.delivery_evidence()
+    result = host._active.player_service.presentation.publish_observation_result("empty", ())
+    assert not result.batch.messages
+    assert page._append_display() == ()
+    after = page.delivery_evidence()
+    assert after.items == before.items
+    read = after.reads[-1]
+    assert read.cursor_advanced and read.after[3] == read.before[3] + 1
+    assert len(read.empty_results) == 1
+    assert read.empty_results[0].request_id == "empty" and read.empty_results[0].count == 0
+    assert page._append_display() == ()
+    assert page.delivery_evidence().reads[-1].outcome == "EMPTY"
+
+
+def test_p413_partial_page_failure_preserves_prefix_and_remainder(p413_host, monkeypatch):
+    host, window = p413_host
+    page = _p413_stage(window)
+    page.opening.finish()
+    first = _p413_observe(host)
+    second = _p413_observe(host)
+    count = len(page.delivery_evidence().items)
+    original = page._static_history_line
+    calls = []
+    error = RuntimeError("second component failed")
+
+    def insert(*args, **kwargs):
+        calls.append(args[0])
+        if len(calls) == 2:
+            raise error
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(page, "_static_history_line", insert)
+    with pytest.raises(RuntimeError) as caught:
+        page._append_display()
+    assert caught.value is error
+    history = page.delivery_evidence()
+    items = history.items[count:]
+    assert len(items) >= 3 and len(calls) == 2
+    assert items[0].item.source.request_id == first and items[-1].item.source.request_id == second
+    assert items[0].state == "DELIVERED_TO_PAGE"
+    assert items[1].state == "FAILED" and items[1].failure[0] is error
+    assert items[1].failure[1] is not None
+    assert all(item.state == "NOT_ENTERED" and not item.received for item in items[2:])
+    assert history.reads[-1].cursor_advanced and len(history.reads[-1].items) == len(items)
+    assert page._append_display() == ()
+    assert page.delivery_evidence().items == history.items and len(calls) == 2
+
+
+def test_p413_cursor_publication_failure_retains_exact_items(p413_host, monkeypatch):
+    host, window = p413_host
+    page = _p413_stage(window)
+    before = page.delivery_evidence().items
+    _p413_observe(host)
+    error = RuntimeError("publish failed")
+    original = host._publish_stage
+
+    def publish(stage):
+        if stage is host._operation_history[-1].stages.get("consume"):
+            raise error
+        return original(stage)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(host, "_publish_stage", publish)
+        with pytest.raises(RuntimeError) as caught:
+            page._append_display()
+    assert caught.value is error
+    read = host.delivery_evidence().reads[-1]
+    assert read.outcome == "UNKNOWN" and read.cursor_advanced and read.items
+    assert read.failure[0] is error and read.failure[1] is not None
+    assert read.page is page.delivery_evidence().page
+    assert page.delivery_evidence().items == before
+    assert page._append_display() == ()
+    assert host.delivery_evidence().reads[-2] is read
+
+
+def test_p413_empty_reads_and_direct_consume_never_fabricate_a_page(p413_host):
+    host, _ = p413_host
+    assert host.take_opening()
+    assert host.read_display()
+    reads = host.delivery_evidence().reads
+    assert all(read.page is None and read.outcome == "CONSUMED" for read in reads)
+    with host._operation("display", (host._active,), ("session",), ("consume",)):
+        assert host.read_display() == ()
+        assert host.delivery_evidence().reads[-1].outcome == "DENIED"
+    assert host.read_display() == ()
+    assert host.delivery_evidence().reads[-1].outcome == "EMPTY"
+    host.leave_world()
+    assert host.read_display() == ()
+    history = host.delivery_evidence()
+    assert history.reads[-1].outcome == "UNAVAILABLE"
+    assert history.reads[:2] == reads and history.outputs[0][2]
+
+
+def test_p413_source_drift_cannot_become_page_delivery(p413_host, monkeypatch):
+    host, window = p413_host
+    page = _p413_stage(window)
+    page.opening.finish()
+    _p413_observe(host)
+    output = host._active.output
+    actual = output._display_snapshot
+
+    def snapshot(recipient):
+        assert not host._lock.held_by_current_thread()
+        channels = actual(recipient)
+        host._active.runtime.write_fence.freeze_and_advance()
+        return channels
+
+    monkeypatch.setattr(output, "_display_snapshot", snapshot)
+    page._append_display()
+    items = [r for r in page.delivery_evidence().items if r.item.kind == "observation"]
+    assert items and all(r.state == "STALE" and r.item.coverage == "STALE" for r in items)
+    assert all(r.received and r.content_ready for r in items)
+
+
+def test_p413_empty_observation_is_request_scoped(p413_host, monkeypatch):
+    host, window = p413_host
+    page = _p413_stage(window)
+    session = host._active
+    monkeypatch.setattr(session.player_service, "_current_visible_environment", lambda: ())
+    monkeypatch.setattr(session.player_service, "_request_candidates", lambda: ())
+    monkeypatch.setattr(session.player_service.input_understanding_provider, "understand_candidates",
+                        lambda request, *, candidates: PlayerInputAssessment(
+                            InputUnderstandingStatus.OBSERVE, "inspect", "read current observation", None))
+    request_id = host.submit_input("查看周围")
+    handle = host._handles[request_id]
+    status = session.player_tasks.completion(handle).result(timeout=5)
+    assert status.outcome_status == "observation_empty"
+    assert host.input_status(request_id) == host.input_status(request_id) == status
+    empty, = host.delivery_evidence().empty_observations
+    assert (empty.session, empty.handle, empty.request_id) == (id(session), id(handle), request_id)
+    assert page._append_display() == ()
+    assert not any(item.item.kind == "observation" for item in page.delivery_evidence().items)
+
+
+def test_p413_separate_clarification_and_narrative_in_initial_queue(p413_host):
+    from cognitive_world.core.no_result import NoResultReason, _issue_no_result_state
+
+    host, window = p413_host
+    pipeline = host._active.player_service.presentation
+    narrative = _issue_no_result_state("aside", NoResultReason.UNRESOLVED_ATTEMPT, "a" * 64)
+    clarification = _issue_no_result_state("question", NoResultReason.CLARIFICATION_REQUIRED, "b" * 64)
+    pipeline.publish_narrative_fallback(narrative, "还需要更多线索。")
+    pipeline.publish_clarification(clarification, ("target",), "你指的是哪个对象？")
+    page = _p413_stage(window)
+    queued = page.delivery_evidence().items[-2:]
+    assert [r.item.kind for r in queued] == ["narrative", "clarification"]
+    assert [r.item.source.request_id for r in queued] == ["aside", "question"]
+    assert all(r.state == "QUEUED" for r in queued)
+    page.opening.skip_button.click()
+    delivered = page.delivery_evidence().items[-2:]
+    assert all(r.state == "DELIVERED_TO_PAGE" for r in delivered)
+    assert [r.item for r in delivered] == [r.item for r in queued]
+    assert delivered[0].component is not delivered[1].component
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_p413_gateway_recording_failure_does_not_repeat_consumption(p413_host, monkeypatch, partial):
+    host, window = p413_host
+    page = _p413_stage(window)
+    page.opening.finish()
+    _p413_observe(host)
+    original = host._publish_delivery_locked
+    error = RuntimeError("history unavailable")
+
+    def fail(read):
+        if partial:
+            original(read)
+        raise error
+
+    count = len(host.delivery_evidence().reads)
+    monkeypatch.setattr(host, "_publish_delivery_locked", fail)
+    assert page._append_display()
+    evidence = host.delivery_evidence()
+    assert len(evidence.reads) == count + 1
+    read = evidence.reads[-1]
+    assert read.cursor_advanced and read.recording_failure[0] is error
+    assert evidence.coverage == read.outcome == "UNKNOWN"
+    items = [r for r in page.delivery_evidence().items if r.item.kind == "observation"]
+    assert items and all(r.received and r.content_ready and r.state == "UNKNOWN" for r in items)
+    assert page._append_display() == ()
+
+
+def test_p413_history_observation_detects_drift_without_consumption(p413_host, monkeypatch):
+    host, _ = p413_host
+    output = host._active.output
+    original = output.delivery_evidence
+    before = host._display_counts
+
+    def observe():
+        assert not host._lock.held_by_current_thread()
+        snapshot = original()
+        host._active.player_service.presentation.publish_observation_result("late", ())
+        return snapshot
+
+    with monkeypatch.context() as patch:
+        patch.setattr(output, "delivery_evidence", observe)
+        assert host.delivery_evidence().coverage == "STALE"
+    history = host.delivery_evidence()
+    assert history.coverage == "CURRENT" and history.outputs[0][2][-1].request_id == "late"
+    assert host._display_counts == before and not history.reads
+
+
+def test_p413_event_and_feedback_have_independent_page_receipts(p413_host):
+    host, window = p413_host
+    page = _p413_stage(window)
+    page.opening.finish()
+    session = host._active
+    interpreter = session.player_service.input_understanding_provider
+    interpreter.observe = False
+    request_id = host.submit_input("打开门")
+    status = session.player_tasks.completion(host._handles[request_id]).result(timeout=5)
+    assert status.outcome_status == "resolved"
+    event = session.runtime.context.event_history.get_events()[-1]
+    pipeline = session.player_service.presentation
+    feedback = pipeline.publish_action_feedback(event.id, request_id, has_visible_result=False)
+    assert feedback is not None
+    page._append_display()
+    receipts = [r for r in page.delivery_evidence().items if r.state == "DELIVERED_TO_PAGE"]
+    facts = [r for r in receipts if r.item.kind == "fact"]
+    assert facts and all(r.item.source.event_ids == (event.id,) for r in facts)
+    result, = [r for r in receipts if r.item.kind == "action_feedback"]
+    assert result.item.source.request_id == request_id and result.item.source.event_ids == (event.id,)
+    assert result.item.source.acceptance is not facts[0].item.source.acceptance
+    assert result.component is not facts[0].component
+    assert host.read_display() == ()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_p413_failed_zero_result_record_keeps_request_and_cursor(p413_host, monkeypatch, partial):
+    host, window = p413_host
+    page = _p413_stage(window)
+    session = host._active
+    output = session.output
+    pipeline = session.player_service.presentation
+    original = output._record_receipt
+    failure = RuntimeError("empty observation receipt failed")
+    calls = []
+
+    def fail(*args):
+        calls.append(args[1].request_id)
+        if partial:
+            original(*args)
+        raise failure
+
+    pipeline.publish_observation_result("before", ())
+    with monkeypatch.context() as patch:
+        patch.setattr(output, "_record_receipt", fail)
+        result = pipeline.publish_observation_result("empty-record-failure", ())
+    pipeline.publish_observation_result("after", ())
+    assert not result.batch.messages and calls == ["empty-record-failure"]
+    before = page.delivery_evidence().items
+    assert page._append_display() == ()
+    after = page.delivery_evidence()
+    assert after.items == before
+    read = after.reads[-1]
+    assert read.cursor_advanced and (read.before[3], read.after[3]) == (0, 3)
+    assert [empty.position for empty in read.empty_results] == [0, 1, 2]
+    assert [empty.request_id for empty in read.empty_results] == ["before", result.request_id, "after"]
+    assert [empty.coverage for empty in read.empty_results] == ["BOUND", "UNKNOWN", "BOUND"]
+    failed = read.empty_results[1].source
+    assert failed.output is read.binding.output and failed.session_id == result.batch.session_id
+    assert failed.recipient_id == result.batch.recipient_id and failed.count == 0
+    assert failed.outcome == "UNKNOWN" and failed.acceptance is None
+    assert failed.failure[0] is failure and failed.failure[1] is not None
+    assert host.delivery_evidence().coverage == "UNKNOWN"
+    assert page._append_display() == ()
+    assert not page.delivery_evidence().reads[-1].empty_results
+    assert host.delivery_evidence().reads[-2] is read
+
+
+def test_p413_old_task_generation_cannot_be_replaced_by_new_page_generation(p413_host):
+    host, window = p413_host
+    session = host._active
+    fence = session.runtime.write_fence
+    original = fence.restore_generation
+    request_id = _p413_observe(host)
+    handle = host._handles[request_id]
+    task = session.player_tasks._record(handle)
+    accepted = session.output.delivery_evidence()[0][-1]
+    assert task.restore_generation == accepted.generation == original
+    assert accepted.runtime_session_id == task.runtime_session_id == fence.session_id
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    page = _p413_stage(window)
+    history = page.delivery_evidence()
+    items = [r for r in history.items if r.item.kind == "observation"]
+    assert items and all(r.item.source is accepted for r in items)
+    assert all(r.read.binding.generation == original + 1 for r in items)
+    assert all(r.item.source.generation == original for r in items)
+    assert all(r.received and r.item.coverage == r.state == "CONFLICT" for r in items)
+    origin, = history.reads[-1].task_origins
+    assert (origin.handle, origin.request_id, origin.generation) == (id(handle), request_id, original)
+    assert page._append_display() == ()
+    assert history.items == page.delivery_evidence().items
+
+
+def test_p413_matching_send_does_not_reassign_original_generation(p413_host):
+    host, _ = p413_host
+    session = host._active
+    request_id = _p413_observe(host)
+    output = session.output
+    recipient = session.runtime.context.player_session.player_id
+    result, = output.observation_results_for(recipient)
+    original = output.delivery_evidence()[0][-1]
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    with session.runtime.write_fence.operation() as permit:
+        assert permit.restore_generation != original.generation
+        output.send_observation_result(result)
+    matched = output.delivery_evidence()[0][-1]
+    assert matched.outcome == "MATCHED" and matched.acceptance is original.acceptance
+    assert matched.generation == original.generation and matched.request_id == request_id
+    assert len(output.observation_results_for(recipient)) == 1
+    assert host.read_display()
+    read = host.delivery_evidence().reads[-1]
+    items = [item for item in read.items if item.kind == "observation"]
+    assert items and all(item.source is original and item.coverage == "CONFLICT" for item in items)
+    assert host.read_display() == ()
+
+
+def test_p413_no_output_observation_retains_task_generation_after_advance(p413_host, monkeypatch):
+    host, _ = p413_host
+    session = host._active
+    service = session.player_service
+    monkeypatch.setattr(service, "_current_visible_environment", lambda: ())
+    monkeypatch.setattr(service, "_request_candidates", lambda: ())
+    monkeypatch.setattr(service.input_understanding_provider, "understand_candidates",
+                        lambda request, *, candidates: PlayerInputAssessment(
+                            InputUnderstandingStatus.OBSERVE, "inspect", "read current observation", None))
+    request_id = host.submit_input("查看周围")
+    handle = host._handles[request_id]
+    status = session.player_tasks.completion(handle).result(timeout=5)
+    assert status.outcome_status == "observation_empty"
+    original = session.runtime.write_fence.restore_generation
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    assert host.input_status(request_id) == status
+    empty, = host.delivery_evidence().empty_observations
+    assert empty.origin.handle == id(handle) and empty.origin.request_id == request_id
+    assert empty.origin.generation == original != session.runtime.write_fence.restore_generation
+    assert not session.output.observation_results_for(session.runtime.context.player_session.player_id)
+
+
+def test_p413_missing_task_origin_does_not_promote_current_generation(p413_host, monkeypatch):
+    host, window = p413_host
+    page = _p413_stage(window)
+    page.opening.finish()
+    request_id = _p413_observe(host)
+    tasks = host._active.player_tasks
+    reads = []
+
+    def missing(handle):
+        assert not host._lock.held_by_current_thread()
+        reads.append(handle)
+        raise KeyError("missing task origin")
+
+    monkeypatch.setattr(tasks, "_record", missing)
+    page._append_display()
+    evidence = page.delivery_evidence()
+    items = [r for r in evidence.items if r.item.kind == "observation"]
+    assert reads == [host._handles[request_id]]
+    assert items and all(r.state == "UNKNOWN" and r.content_ready for r in items)
+    assert all(r.item.source.request_id == request_id for r in items)
+    assert not evidence.reads[-1].task_origins
+    assert page._append_display() == ()
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["before-record", "partial-record"])
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "messages"])
+def test_p413_failed_receipt_cross_generation_match_keeps_storage_origin(
+        p413_host, monkeypatch, partial, empty):
+    host, window = p413_host
+    session = host._active
+    output = session.output
+    fence = session.runtime.write_fence
+    original_generation = fence.restore_generation
+    original_record = output._record_receipt
+    error = RuntimeError("first receipt failed")
+    calls = []
+
+    def fail(*args):
+        calls.append(args[1].request_id)
+        if partial:
+            original_record(*args)
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(output, "_record_receipt", fail)
+        if empty:
+            request_id = "empty-with-origin"
+            with fence.operation():
+                session.player_service.presentation.publish_observation_result(request_id, ())
+        else:
+            request_id = _p413_observe(host)
+    assert calls == [request_id]
+    stored, = output._observation_results
+    assert stored.request_id == request_id and (not stored.batch.messages) == empty
+    first, = output.delivery_evidence()[1]
+    assert first.stored_ref() is stored and first.error is error
+    assert first.runtime_session_id == fence.session_id and first.generation == original_generation
+
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    recipient = session.runtime.context.player_session.player_id
+    result, = output.observation_results_for(recipient)
+    assert result is not stored
+    with fence.operation() as permit:
+        assert permit.restore_generation == original_generation + 1
+        output.send_observation_result(result)
+    assert len(output._observation_results) == 1 and output._observation_results[0] is stored
+    receipts, failures = output.delivery_evidence()
+    assert failures == (first,)
+    matches = [receipt for receipt in receipts if receipt.request_id == request_id]
+    assert len(matches) == (2 if partial else 1)
+    assert all(receipt.generation == original_generation and receipt.outcome == "UNKNOWN"
+               for receipt in matches)
+    assert matches[-1].acceptance is None and matches[-1].runtime_session_id == fence.session_id
+
+    page = _p413_stage(window)
+    history = page.delivery_evidence()
+    read = history.reads[-1]
+    assert read.binding.generation == original_generation + 1
+    assert (read.before[3], read.after[3]) == (0, 1)
+    if empty:
+        item, = read.empty_results
+        assert item.request_id == request_id and item.position == 0 and item.coverage == "CONFLICT"
+        assert item.source is first.empty_result and item.source.outcome == "UNKNOWN"
+        assert item.source.generation == original_generation and item.source.acceptance is None
+    else:
+        origin, = read.task_origins
+        assert origin.handle == id(host._handles[request_id]) and origin.generation == original_generation
+        items = [item for item in history.items if item.item.kind == "observation"]
+        assert len(items) == len(stored.batch.messages)
+        assert all(item.item.source is None and item.item.coverage == item.state == "CONFLICT"
+                   for item in items)
+    affected = read.empty_results if empty else [r.item for r in history.items if r.item.kind == "observation"]
+    assert all(item.storage_failure is first for item in affected)
+    assert host.delivery_evidence().coverage == "UNKNOWN"
+    assert page._append_display() == ()
+    assert page.delivery_evidence().items == history.items
+    assert len(output._observation_results) == 1
+
+
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "messages"])
+def test_p413_failed_receipt_without_original_permit_does_not_borrow_match_generation(
+        p413_host, monkeypatch, empty):
+    host, _ = p413_host
+    session = host._active
+    output = session.output
+    service = session.player_service
+    visible = () if empty else service._current_visible_environment()
+
+    def fail(*args):
+        raise RuntimeError("missing receipt")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(output, "_record_receipt", fail)
+        result = service.presentation.publish_observation_result("unverified-origin", visible)
+    first, = output.delivery_evidence()[1]
+    assert first.generation is None and first.runtime_session_id is None
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    with session.runtime.write_fence.operation() as permit:
+        assert permit.restore_generation > 0
+        output.send_observation_result(result)
+    matched = output.delivery_evidence()[0][-1]
+    assert matched.outcome == "UNKNOWN" and matched.acceptance is None
+    assert matched.generation is None and matched.runtime_session_id is None
+    assert len(output._observation_results) == 1
+    host.read_display()
+    read = host.delivery_evidence().reads[-1]
+    results = read.empty_results if empty else [item for item in read.items if item.kind == "observation"]
+    assert results and all(item.coverage == "UNKNOWN" for item in results)
+    assert host.read_display() == ()
+
+
+def test_p413_failed_direct_result_uses_storage_generation_without_task(p413_host, monkeypatch):
+    host, _ = p413_host
+    session = host._active
+    fence = session.runtime.write_fence
+    service = session.player_service
+    output = session.output
+    original_id = "direct-observation"
+    error = RuntimeError("receipt unavailable")
+
+    def fail(*args):
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(output, "_record_receipt", fail)
+        with fence.operation() as permit:
+            result = service.presentation.publish_observation_result(
+                original_id, service._current_visible_environment(),
+            )
+    assert result.batch.messages and original_id not in host._handles
+    original, = output.delivery_evidence()[1]
+    assert original.generation == permit.restore_generation
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    with fence.operation():
+        output.send_observation_result(result)
+    matched = output.delivery_evidence()[0][-1]
+    assert matched.generation == original.generation and matched.outcome == "UNKNOWN"
+    assert len(output._observation_results) == 1
+    host.read_display()
+    read = host.delivery_evidence().reads[-1]
+    assert not read.task_origins and read.binding.generation != original.generation
+    items = [item for item in read.items if item.kind == "observation"]
+    assert len(items) == len(result.batch.messages)
+    assert all(item.source is None and item.storage_failure is original
+               and item.coverage == "CONFLICT" for item in items)
+    assert host.read_display() == ()
+
+
+def test_p414_before_admission(p413_host, monkeypatch):
+    host, _ = p413_host
+    tasks = host._active.player_tasks
+    monkeypatch.setattr(host._warmup, "start", lambda *_: pytest.fail("unexpected warmup"))
+    host.close()
+    from anchor_desktop.engine import FeatureUnavailable
+    with pytest.raises(FeatureUnavailable, match="尚未进入运行中的世界"):
+        host.submit_input("look")
+    assert not tasks._by_request and not host.input_evidence()
+
+
+@pytest.mark.parametrize("after_map", [False, True])
+def test_p414_gateway_publication(p413_host, monkeypatch, after_map):
+    host, _ = p413_host
+    tasks = host._active.player_tasks
+    failure = RuntimeError("publish")
+    original = host._publish_stage
+    submits = []
+    submit = tasks._executor.submit
+
+    def count(*args):
+        submits.append(args)
+        return submit(*args)
+
+    def stage(value):
+        if value is host._operation_history[-1].stages["submit"]:
+            raise failure
+        original(value)
+
+    class Reject(dict):
+        def __setitem__(self, key, value):
+            raise failure
+
+    monkeypatch.setattr(tasks._executor, "submit", count)
+    if after_map:
+        monkeypatch.setattr(host, "_publish_stage", stage)
+    else:
+        monkeypatch.setattr(host, "_handles", Reject())
+    with pytest.raises(RuntimeError) as caught:
+        host.submit_input("查看周围")
+    record, = tasks._by_request.values()
+    record.work.result(timeout=5)
+    row, = host.input_evidence()
+    assert caught.value is failure and row.publication_failure == id(failure)
+    assert row.handle_returned and row.mapped is after_map
+    assert row.task.handle == id(record.handle) and row.task.request == id(record.request)
+    assert row.request_id == record.request.request_id and len(submits) == 1
+
+
+def test_p414_empty(p413_host, monkeypatch):
+    host, _ = p413_host
+    service = host._active.player_service
+    monkeypatch.setattr(service, "_current_visible_environment", lambda: ())
+    monkeypatch.setattr(service, "_request_candidates", lambda: ())
+    monkeypatch.setattr(service.input_understanding_provider, "understand_candidates",
+                        lambda request, *, candidates: PlayerInputAssessment(
+                            InputUnderstandingStatus.OBSERVE, "inspect", "read current observation", None))
+    key = host.submit_input("查看周围")
+    host._active.player_tasks.completion(host._handles[key]).result(timeout=5)
+    row, = host.input_evidence()
+    assert row.task.outcome == "observation_empty" and not row.receipts
+    assert any(f.state == "EMPTY" for f in row.task.facts)
+    assert host.delivery_evidence().empty_observations == ()
+    assert row.empty_observation is None
+    host.input_status(key)
+    observed, = host.input_evidence()
+    assert observed.empty_observation.handle == row.task.handle
+    assert observed.empty_observation.origin.generation == row.task.generation
+
+
+@pytest.mark.parametrize("site", ["before", "receipt"])
+def test_p414_observe_failure(p413_host, monkeypatch, site):
+    host, _ = p413_host
+    session = host._active
+    output = session.output
+    failure = RuntimeError("observation")
+    calls = []
+
+    def fail(*args):
+        calls.append(args)
+        raise failure
+
+    if site == "before":
+        monkeypatch.setattr(session.player_service.presentation, "publish_observation_result", fail)
+    else:
+        monkeypatch.setattr(output, "_record_receipt", fail)
+    key = host.submit_input("查看周围")
+    status = session.player_tasks.completion(host._handles[key]).result(timeout=5)
+    row, = host.input_evidence()
+    stored = output.observation_results_for(session.runtime.context.player_session.player_id)
+    assert len(calls) == 1 and len(stored) == int(site == "receipt")
+    assert row.task.delivery == status.delivery.value == "delivered"
+    fact = next(f for f in row.task.facts
+                if f.stage == "observation_result" and f.state != "ENTERED")
+    if site == "before":
+        assert fact.state == "RAISED" and fact.failure == id(failure)
+        assert not row.receipts
+    else:
+        assert fact.state == "RETURNED" and row.validity == "UNKNOWN"
+        assert output.delivery_evidence()[1][-1].error is failure
+
+
+@pytest.mark.parametrize("incomplete", [True, False])
+def test_p414_arrival_child(monkeypatch, incomplete):
+    from dataclasses import replace
+    from cognitive_world.content.models import MechanismTemplate
+
+    class Travel:
+        def understand_candidates(self, request, *, candidates):
+            route = next(c for c in candidates if c.kind == "passage")
+            return PlayerInputAssessment(InputUnderstandingStatus.ACTION,
+                                         "travel", route.supported_methods[0], route.handle)
+
+    package = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    locations = list(package.proposal.locations)
+    locations[1] = replace(locations[1], mechanisms=(MechanismTemplate("arrival-door", "door"),))
+    package = replace(package, proposal=replace(package.proposal, locations=tuple(locations)))
+    session = start_new_world(package, trust=HmacPersistenceTrust(b"arrival-mechanism-key" * 4),
+                              input_understanding_provider=Travel())
     try:
-        assert len(records) == 1
-        _assert_host_session_authority(session, records)
-        if entry == "cold":
-            verified = manager.load_verified(saved.save_id, timeline_id=saved.timeline_id)
-            roster = {item.agent_id: item.character_id for item in verified.expected_agents}
-            actor_id = session.runtime.context.player_session.controlled_agent_id
-            assert session.runtime.context.agent_registry.get(actor_id).character_id == roster[actor_id]
-        assert session.runtime is not old
-        assert session.runtime.context.player_session is not old_binding
-        assert session.runtime.context.player_session.session_id != old_binding.session_id
-        assert session.runtime.write_fence is not old.write_fence
-        assert old.session_authority_snapshot()[1:] == (False, frozenset({old_binding.controlled_agent_id}), False)
-        with pytest.raises(PermissionError):
-            with old.write_fence.operation(), old.player_session_commit_scope(old_binding, old_binding.controlled_agent_id):
-                pytest.fail("old qualification revived")
+        tasks = session.player_tasks
+        context = session.runtime.context
+        store = context.observation_store
+        processor = session.player_service.processor
+        dispatch = processor.dispatch_with_evidence
+        calls = []
+
+        def controlled(event):
+            calls.append(event)
+            if event.id.startswith("arrival-observation:") and incomplete:
+                with monkeypatch.context() as patch:
+                    def fail(item):
+                        raise RuntimeError("child")
+                    patch.setattr(store, "add", fail)
+                    return dispatch(event)
+            return dispatch(event)
+
+        monkeypatch.setattr(processor, "dispatch_with_evidence", controlled)
+        if not incomplete:
+            publish = session.player_service.presentation.publish_action_feedback
+
+            def interrupt(*args, **kwargs):
+                monkeypatch.setattr(session.player_service.presentation, "publish_action_feedback", publish)
+                raise RuntimeError("late feedback")
+
+            monkeypatch.setattr(session.player_service.presentation, "publish_action_feedback", interrupt)
+        handle = tasks.submit_input(PlayerInputRequest(
+            "travel14", context.player_session.session_id, "rain-harbor", "travel"))
+        assert tasks.completion(handle).result(timeout=5).delivery.value == "retryable"
+        parent, child = calls
+        facts = tasks.request_evidence("travel14").facts
+        end = next(f for f in facts if f.stage == "child_dispatch" and f.state != "ENTERED")
+        assert end.parent_id == parent.id and end.target == id(child)
+        assert end.processing == ("OBSERVATIONS_PENDING" if incomplete else "COMPLETE")
+        assert end.canonical == "PRESENT"
+        if not incomplete:
+            tasks.retry_presentation(handle).result(timeout=5)
+            assert any(f.stage == "existing_child" and f.event_id == child.id
+                       for f in tasks.request_evidence("travel14").facts)
+        assert len(calls) == 2
     finally:
         session.close()
 
 
-class _HostInitializationInterrupt(BaseException):
-    pass
+def test_p414_generation_conflict(p413_host, monkeypatch):
+    host, window = p413_host
+    session = host._active
+    failure = RuntimeError("receipt")
+
+    def fail(*args):
+        raise failure
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session.output, "_record_receipt", fail)
+        key = _p413_observe(host)
+    generation = session.runtime.write_fence.restore_generation
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    _p413_stage(window)
+    row, = host.input_evidence()
+    assert row.request_id == key and row.task.generation == generation
+    assert row.validity == "CONFLICT" and row.consumption
+    stored, = session.output._observation_results
+    assert not row.receipts and row.storage_failures == ((id(stored), generation, id(failure)),)
 
 
-@pytest.mark.parametrize("entry", ["new", "cold"])
-@pytest.mark.parametrize("boundary", ["initialize", "admission"])
-@pytest.mark.parametrize("error_type", [ValueError, _HostInitializationInterrupt])
-def test_host_entry_failure_never_publishes_session(monkeypatch, host_session_entry, entry, boundary, error_type):
-    from cognitive_world.runtime.context import _PlayerSessionAdmission
-    from cognitive_world.runtime.runtime import SimulationRuntime
-    from cognitive_world.runtime.cold_restore import ColdRuntimePublisher
-    enter, _, manager, saved, old, _ = host_session_entry
-    old_state = (old.session_authority_snapshot(), old.write_fence.restore_generation,
-                 old.write_fence.frozen, old.running)
-    before_save = manager.load_verified(saved.save_id, timeline_id=saved.timeline_id).world_checkpoint
-    records, publications = [], []
-    consume = _PlayerSessionAdmission._consume
-    activate = ColdRuntimePublisher.activate
-    original = error_type("host initialization failure")
-    def observe_publish(publisher, stage):
-        publications.append(stage.runtime)
-        return activate(publisher, stage)
-    monkeypatch.setattr(ColdRuntimePublisher, "activate", observe_publish)
-    def observe(admission, runtime):
-        records.append((admission, runtime))
-        if boundary == "admission":
-            runtime.write_fence.freeze_and_advance()
-        return consume(admission, runtime)
-    monkeypatch.setattr(_PlayerSessionAdmission, "_consume", observe)
-    if boundary == "initialize":
-        def fail(runtime):
-            assert not runtime.session_authority_snapshot()[1]
-            raise original
-        monkeypatch.setattr(SimulationRuntime, "_initialize_runtime", fail)
-    expected = error_type if boundary == "initialize" else PermissionError
-    with pytest.raises(expected) as caught:
-        enter(entry)
-    if boundary == "initialize":
-        assert caught.value is original
-    admission, failed = records[0]
-    assert len(records) == 1 and admission._used
-    assert failed._session_initialization == "failed"
-    assert not failed.session_authority_snapshot()[1] and not failed.running
-    assert failed.write_fence._session_runtime is (failed if boundary == "initialize" else None)
-    assert publications == []
-    with pytest.raises(PermissionError):
-        consume(admission, failed)
-    with pytest.raises(PermissionError):
-        failed.__post_init__(admission)
-    with pytest.raises(PermissionError):
-        with failed.write_fence.operation(), failed.player_session_commit_scope(
-                failed.context.player_session, failed.context.player_session.controlled_agent_id):
-            pytest.fail("failed Runtime became eligible")
-    assert (old.session_authority_snapshot(), old.write_fence.restore_generation,
-            old.write_fence.frozen, old.running) == old_state
-    assert manager.load_verified(saved.save_id, timeline_id=saved.timeline_id).world_checkpoint == before_save
+def test_p414_no_observation_effects(p413_host, monkeypatch):
+    host, window = p413_host
+    page = _p413_stage(window)
+    key = _p413_observe(host)
+    page._append_display()
+    owner = host._active.player_tasks
+    before = host.delivery_evidence()
+    for obj, method in ((host, "input_status"), (host, "read_display"), (owner, "completion"),
+                        (owner, "retry_presentation"), (owner._executor, "submit")):
+        monkeypatch.setattr(obj, method, lambda *_: pytest.fail("unexpected effect"))
+    row, = host.input_evidence()
+    assert row.request_id == key and row.validity == "CURRENT"
+    assert row.receipts and row.consumption
+    assert host.input_evidence() == (row,) and host.delivery_evidence() == before
 
 
-def test_cold_host_rejects_player_identity_before_admission(monkeypatch, host_session_entry):
-    from dataclasses import replace
-    from cognitive_world.runtime.context import _PlayerSessionAdmission
-    from cognitive_world.runtime.cold_restore import ColdRuntimePublisher
-    enter, package, manager, saved, old, _ = host_session_entry
-    verified = manager.load_verified(saved.save_id, timeline_id=saved.timeline_id)
-    old_state = (old.session_authority_snapshot(), old.write_fence.restore_generation,
-                 old.write_fence.frozen, old.running)
-    consumed, published = [], []
-    consume, activate = _PlayerSessionAdmission._consume, ColdRuntimePublisher.activate
-    def observe(admission, runtime):
-        consumed.append(runtime)
-        return consume(admission, runtime)
-    def publication(publisher, stage):
-        published.append(stage.runtime)
-        return activate(publisher, stage)
-    monkeypatch.setattr(_PlayerSessionAdmission, "_consume", observe)
-    monkeypatch.setattr(ColdRuntimePublisher, "activate", publication)
-    wrong = replace(package, player_character_key="not-in-the-signed-roster")
-    with pytest.raises(PermissionError, match="saved player identity"):
-        enter("cold", wrong)
-    assert consumed == [] and published == []
-    assert (old.session_authority_snapshot(), old.write_fence.restore_generation,
-            old.write_fence.frozen, old.running) == old_state
-    assert manager.load_verified(saved.save_id, timeline_id=saved.timeline_id).world_checkpoint == verified.world_checkpoint
+@pytest.mark.parametrize("recording", ["normal", "before", "partial"])
+@pytest.mark.parametrize("producer", ["empty_task", "failed_call", "independent_first"])
+def test_p414_f01_unrelated_publication(p413_host, monkeypatch, producer, recording):
+    host, window = p413_host
+    session = host._active
+    service = session.player_service
+    output = session.output
+    publish = service.presentation.publish_observation_result
+    record = output._record_receipt
+    error = RuntimeError("independent receipt")
+    sent = []
+
+    def broken(*args):
+        if recording == "partial":
+            record(*args)
+        raise error
+
+    def independent(key, visible):
+        with monkeypatch.context() as patch:
+            if recording != "normal":
+                patch.setattr(output, "_record_receipt", broken)
+            sent.append(publish(key, visible))
+
+    def intercept(key, visible):
+        if producer == "failed_call":
+            raise RuntimeError("task publication failed")
+        independent(key, visible)
+        return publish(key, visible)  # same contents, separate issuance, MATCHED only
+
+    with monkeypatch.context() as patch:
+        if producer == "empty_task":
+            patch.setattr(service, "_current_visible_environment", lambda: ())
+            patch.setattr(service, "_request_candidates", lambda: ())
+            patch.setattr(service.input_understanding_provider, "understand_candidates",
+                          lambda request, *, candidates: PlayerInputAssessment(
+                              InputUnderstandingStatus.OBSERVE, "inspect", "read current observation", None))
+        else:
+            patch.setattr(service.presentation, "publish_observation_result", intercept)
+        key = host.submit_input("查看周围")
+        status = session.player_tasks.completion(host._handles[key]).result(timeout=5)
+    if producer != "independent_first":
+        with session.runtime.write_fence.operation():
+            independent(key, () if producer == "empty_task" else service._current_visible_environment())
+    assert status.outcome_status == {"empty_task": "observation_empty", "failed_call": "reasoning_unavailable",
+                                     "independent_first": "observed"}[producer]
+    _p413_stage(window)
+    raw = host.delivery_evidence()
+    assert any(read.empty_results if producer == "empty_task" else
+               any(item.kind == "observation" for item in read.items) for read in raw.reads)
+    assert len(sent) == len(output._observation_results) == 1
+    if recording != "normal":
+        assert output.delivery_evidence()[1][-1].error is error
+    row, = host.input_evidence()
+    assert row.request_id == key and not row.receipts and not row.storage_failures and not row.consumption
+    assert row.validity == ("CONFLICT" if producer == "empty_task" else "UNKNOWN")
+    assert host.delivery_evidence() == raw
+
+
+def test_p414_f01_matched_send_cannot_duplicate_original(p413_host):
+    host, window = p413_host
+    session = host._active
+    key = _p413_observe(host)
+    original, = host.input_evidence()
+    receipt, = original.receipts
+    with session.runtime.write_fence.operation():
+        session.player_service.presentation.publish_observation_result(
+            key, session.player_service._current_visible_environment())
+    assert session.output.delivery_evidence()[0][-1].outcome == "MATCHED"
+    _p413_stage(window)
+    row, = host.input_evidence()
+    assert len(row.receipts) == 1 and row.receipts[0] is receipt
+    assert len(row.consumption) == receipt.count and row.validity == "CURRENT"
+
+
+def test_p414_f01_missing_return_evidence_does_not_hide_generation_conflict(p413_host, monkeypatch):
+    host, _ = p413_host
+    session = host._active
+    service = session.player_service
+
+    def fail(*args):
+        raise RuntimeError("independent evidence unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service.presentation, "publish_observation_result", fail)
+        key = host.submit_input("查看周围")
+        session.player_tasks.completion(host._handles[key]).result(timeout=5)
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    with session.runtime.write_fence.operation():
+        monkeypatch.setattr(session.output, "_record_receipt", fail)
+        service.presentation.publish_observation_result(key, ())
+    row, = host.input_evidence()
+    failure, = session.output.delivery_evidence()[1]
+    assert failure.generation != row.task.generation
+    assert row.validity == "CONFLICT" and not row.storage_failures
+    assert not row.receipts and not row.consumption
+
+
+def _p415_diagnostics(window, domain):
+    evidence = window._responsibility_diagnostics()
+    assert not [r for r in evidence.rows if r.domain == "application"]
+    return [r for r in evidence.rows if r.domain == domain]
+
+
+def test_p415_b02_registered_during_collection(p413_host, monkeypatch):
+    host, window = p413_host
+    key = _p413_observe(host)
+    owner = host._active.player_tasks
+    original = window.delivery_evidence
+    views = []
+
+    def interleave():
+        if not views:
+            views.append(owner.completion(host._handles[key]))
+        return original()
+
+    monkeypatch.setattr(window, "delivery_evidence", interleave)
+    child, = _p415_diagnostics(window, "coordinator")
+    assert child.validity == "STALE" and len(views) == 1 and views[0].done()
+
+
+def test_p415_b03_completion_after_close(p413_host):
+    host, window = p413_host
+    key = _p413_observe(host)
+    owner = host._active.player_tasks
+    owner.close()
+    handle = host._handles[key]
+    view = owner.completion(handle)
+    before = len(owner._by_handle[handle.value].relays)
+    row, = _p415_diagnostics(window, "coordinator")
+    assert view.result(timeout=5).outcome_status == "observed"
+    assert row.facts[2] == "OPEN" and row.producer_exclusion == "UNKNOWN"
+    assert len(owner._by_handle[handle.value].relays) == before
+
+
+def test_p415_b04_pending_retry_callback(p413_host, monkeypatch):
+    from concurrent.futures import Future
+    host, window = p413_host
+    session = host._active
+    tasks = session.player_tasks
+    session.player_service.input_understanding_provider.observe = False
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("feedback")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session.player_service.presentation, "publish_action_feedback", interrupt)
+        key = host.submit_input("打开门")
+        handle = host._handles[key]
+        assert tasks.completion(handle).result(timeout=5).delivery.value == "retryable"
+    work, submitted, callbacks = Future(), [], []
+    monkeypatch.setattr(work, "add_done_callback", callbacks.append)
+    monkeypatch.setattr(tasks._executor, "submit", lambda fn, *args: (submitted.append((fn, args)), work)[1])
+    result = tasks.retry_presentation(handle)
+    fn, args = submitted[0]
+    work.set_result(fn(*args))
+    assert result.done() and len(submitted) == len(callbacks) == 1
+    task, = _p415_diagnostics(window, "task")
+    assert f"{handle.value}:retry" in task.blockers
+    callbacks[0](work)
+    assert f"{handle.value}:retry" not in _p415_diagnostics(window, "task")[0].blockers
+
+
+def test_p415_b05_timer(p413_host, monkeypatch):
+    host, window = p413_host
+    key = _p413_observe(host)
+    owner = host._active.player_tasks
+    record = owner._by_request[key]
+    assert record.timer_cancel_requested
+    def alive():
+        assert not owner._lock.held_by_current_thread() and not host._lock._is_owned()
+        return True
+    monkeypatch.setattr(record.timer, "is_alive", alive)
+    task, = _p415_diagnostics(window, "task")
+    assert f"{record.handle.value}:timer" in task.blockers
+
+
+def test_p415_b08_reentrant(p413_host, monkeypatch):
+    from concurrent.futures import Future
+    host, window = p413_host
+    owner = host._active.player_tasks
+    future, seen = Future(), []
+    future.add_done_callback(lambda _: seen.append(window._responsibility_diagnostics()))
+    with monkeypatch.context() as patch:
+        for target, name in ((host, "lifecycle_evidence"), (owner, "_future_evidence"),
+                             (owner._worker_history, "observe"), (window, "delivery_evidence")):
+            patch.setattr(target, name, lambda *args: pytest.fail("live observation"))
+        with owner._lock:
+            future.set_result(None)
+    assert len(seen) == 1 and seen[0].rows[0].validity == "UNKNOWN"
+    assert _p415_diagnostics(window, "gateway")
+
+
+def test_p415_d01_independent_send(p413_host, monkeypatch):
+    host, window = p413_host
+    session = host._active
+    service = session.player_service
+    original = service.presentation.publish_observation_result
+
+    def duplicate(key, visible):
+        original(key, visible)
+        return original(key, visible)
+
+    monkeypatch.setattr(service.presentation, "publish_observation_result", duplicate)
+    key = _p413_observe(host)
+    _p413_stage(window)
+    row, = _p415_diagnostics(window, "input")
+    assert row.identity[1] == key and row.validity == "UNKNOWN"
+    assert row.facts[5:8] == ((), (), ()) and len(session.output._observation_results) == 1
+
+
+def test_p415_d02_generation_conflict(p413_host, monkeypatch):
+    host, window = p413_host
+    session = host._active
+
+    def fail(*args):
+        raise RuntimeError("receipt")
+
+    monkeypatch.setattr(session.output, "_record_receipt", fail)
+    _p413_observe(host)
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    _p413_stage(window)
+    row, = _p415_diagnostics(window, "input")
+    assert row.validity == "CONFLICT" and not row.facts[5] and row.facts[6]
+
+
+def test_p415_d03_direct_consumption(p413_host):
+    host, window = p413_host
+    _p413_observe(host)
+    assert host.read_display()
+    before = host.delivery_evidence()
+    rows = _p415_diagnostics(window, "destination")
+    assert rows and all(r.child_settlement == "UNRESOLVED" for r in rows)
+    assert host.delivery_evidence() == before
+
+
+def test_p415_d04_skip_empty(p413_host):
+    host, window = p413_host
+    _p413_observe(host)
+    page = _p413_stage(window)
+    host._active.player_service.presentation.publish_observation_result("empty", ())
+    page._append_display()
+    initial = _p415_diagnostics(window, "page_item")
+    assert any(r.facts[0] == "SKIPPED_STARTUP" and r.child_settlement == "SETTLED" for r in initial)
+    page.opening.finish()
+    key = _p413_observe(host)
+    page._append_display()
+    task, = [r for r in _p415_diagnostics(window, "input") if r.identity[1] == key]
+    items = [r for r in _p415_diagnostics(window, "page_item") if r.facts[3] in task.facts[5]]
+    assert items and all(r.facts[1] == (True,)*4 and r.child_settlement == "SETTLED" for r in items)
+    assert any(item[0] == "empty" for r in _p415_diagnostics(window, "read") for item in r.facts[3])
+
+
+def test_p415_d05_late_write(p413_host):
+    host, window = p413_host
+    page = _p413_stage(window)
+    original = page._delivery
+    receipt = original.snapshot().items[0]
+    original._on_destroyed()
+    original._record_late_write(0, None, None)
+    row, = _p415_diagnostics(window, "page")
+    assert row.owner == id(original.identity) and "DESTROYED" in row.facts[0]
+    assert row.facts[2][-1][1:3] == (id(receipt.read.identity), id(receipt.item))
+
+
+def test_p415_d06_page_drift(p413_host, monkeypatch):
+    host, window = p413_host
+    page = _p413_stage(window)
+    read = window.delivery_evidence
+    def changing():
+        old = read()
+        page._delivery.event("late")
+        return old
+    monkeypatch.setattr(window, "delivery_evidence", changing)
+    assert _p415_diagnostics(window, "page")[0].validity == "STALE"
+
+
+def test_p415_f01_conflict_first_seen_on_input_recheck(p413_host, monkeypatch):
+    host, window = p413_host
+    session = host._active
+
+    def fail(*args):
+        raise RuntimeError("receipt")
+
+    monkeypatch.setattr(session.output, "_record_receipt", fail)
+    key = _p413_observe(host)
+    session.runtime.freeze_writes()
+    session.runtime.unfreeze_writes()
+    read = host.input_evidence
+    samples = []
+
+    def consume_between_reads():
+        evidence = read()
+        samples.append(evidence)
+        if len(samples) == 1:
+            _p413_stage(window)
+        return evidence
+
+    monkeypatch.setattr(host, "input_evidence", consume_between_reads)
+    row, = _p415_diagnostics(window, "input")
+    (first,), (second,) = samples
+    assert first.operation == second.operation == row.identity[0]
+    assert row.identity[1] == key
+    assert (first.validity, second.validity) == ("UNKNOWN", "CONFLICT")
+    assert row.validity == "CONFLICT" and "input_history" in row.conflicts
+    assert {"input_history", "root_changed", "cursor_version"} <= set(row.stale)
+    assert row.facts[5] == () and row.facts[6] == first.storage_failures

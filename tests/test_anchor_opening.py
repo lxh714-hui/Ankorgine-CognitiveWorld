@@ -50,6 +50,47 @@ def enter(host, *, restoring=None):
     return host._active.runtime.context
 
 
+@pytest.mark.parametrize("entry", ["detail", "save_init", "save_refresh"])
+def test_p42_sync_listing_page_paths_deny_inspection_after_cutoff(qtbot, tmp_path, monkeypatch, entry):
+    from anchor_desktop.models import SaveSlot
+    from anchor_desktop.navigation import Route
+    from anchor_desktop.pages import SaveListPage, WorldDetailPage
+    from cognitive_world.runtime.save_manager import SaveManager
+    from types import SimpleNamespace
+
+    host = gateway(tmp_path, object())
+    root = host._saves_root / "rain-harbor"
+    root.mkdir(parents=True)
+    (root / "catalog.json").write_text("{}", encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(host, "begin_save_listing", None)
+    monkeypatch.setattr(host, "_trust_supplier", lambda: calls.append("trust"))
+    monkeypatch.setattr(SaveManager, "inspect_verified_saves", lambda *a, **kw: (
+        calls.append("inspect"), (SimpleNamespace(save_id="save-a", created_at="now"),),
+    )[1])
+    if entry == "detail":
+        def show():
+            widget = WorldDetailPage(host, Route("world", {"world_id": "rain-harbor"}))
+            qtbot.addWidget(widget)
+    elif entry == "save_init":
+        def show():
+            widget = SaveListPage(host, Route("saves", {"world_id": "rain-harbor"}))
+            qtbot.addWidget(widget)
+    else:
+        widget = SaveListPage(host, Route("saves", {
+            "world_id": "rain-harbor", "slots": (SaveSlot("save-a", "rain-harbor", "A", "now", 1),),
+        }))
+        qtbot.addWidget(widget)
+        show = widget.refresh_saves
+
+    show()
+    assert calls == ["trust", "inspect"]
+    host.close()
+    show()
+    assert calls == ["trust", "inspect"]
+    assert host._listing is None
+
+
 def test_world_opening_is_package_data_not_installed_cognition_or_model_context(tmp_path):
     package = WorldPackageCatalog(PACKAGES).package("rain-harbor")
     manifest = json.loads((PACKAGES / "rain-harbor" / "manifest.json").read_text(encoding="utf-8"))
@@ -375,9 +416,24 @@ def test_shared_model_views_follow_an_explicit_retry(local_model, monkeypatch):
     assert first._job.result(timeout=3).state == "failed"
     second.start(local_model)
     assert second.status().state == "failed"
+    original_job, original_key = second._job, second._key
+    from cognitive_world.runtime.creation_custody import CreationAttempt
+    from test_creation_custody import _historical_warmup_subscription
+    attempt = CreationAttempt("observer", ("new",))
+    _historical_warmup_subscription(second, attempt, original_job)
+    subscriptions = second.subscriptions
+    resources = attempt.resources
+    evidence = (attempt.execution_evidence, attempt.resource_evidence)
     first.start(local_model, retry=True)
     assert first._job.result(timeout=3).state == "ready"
-    assert second.status().state == "ready"
+    for _ in range(3):
+        assert second.status().state == "ready"
+    assert second._job is original_job
+    assert second._key is original_key
+    assert second.subscriptions == subscriptions
+    assert all(item.readiness_adopted is None for item in subscriptions)
+    assert attempt.resources == resources
+    assert (attempt.execution_evidence, attempt.resource_evidence) == evidence
     assert len(calls) == 2
     first.close()
     second.close()
@@ -540,3 +596,524 @@ def test_custom_skip_click_finishes_once(qtbot):
     assert opening.text_label.text() == opening._text
     assert not opening.timer.isActive()
     assert opening.skip_button.isHidden()
+
+
+def test_f2_page_failure_after_opening_consume_cannot_redeliver(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from anchor_desktop.navigation import Route
+    from anchor_desktop.pages import StagePage
+
+    host = gateway(tmp_path, object())
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    failure = RuntimeError("opening widget construction")
+    received = []
+
+    def fail_widget(page, text, *args, **kwargs):
+        received.append(text)
+        raise failure
+
+    try:
+        enter(host)
+        operation = host._entry_operation
+        opening = host.catalog.package("rain-harbor").opening
+        monkeypatch.setattr(StagePage, "_animated_entry", fail_widget)
+        with pytest.raises(RuntimeError) as caught:
+            StagePage(host, Route("stage", {"world_id": "rain-harbor"}), parent)
+        assert caught.value is failure
+        assert received == [opening]
+        assert operation.disposition.opening_consumed
+        assert host.take_opening() == ""
+        assert host.take_opening() == ""
+        assert host.entry_status().state == "ready"  # Gateway publication still stands.
+        assert not parent.isVisible()
+        from PySide6.QtCore import QCoreApplication
+        from anchor_desktop.app import _CreationExitBoundary
+
+        app = QCoreApplication.instance()
+        boundary = _CreationExitBoundary(app, host)
+        try:
+            before = host._close_snapshot()
+            _, missing, _ = boundary._collect_exit_evidence("UNRESOLVED")
+            assert any(item.reason == "opening_presentation_unproved" for item in missing)
+            assert host._close_snapshot() == before
+            assert boundary.request() is False
+            assert boundary.exit_assessment.state == "BLOCKED"
+        finally:
+            app.removeEventFilter(boundary)
+    finally:
+        host.close()
+
+
+def test_p43_opening_mount_failure_records_no_presentation(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QCoreApplication
+    from anchor_desktop.app import MainWindow, _CreationExitBoundary
+
+    host = gateway(tmp_path, object())
+    app = QCoreApplication.instance()
+    boundary = _CreationExitBoundary(app, host)
+    window = MainWindow(host, exit_boundary=boundary)
+    qtbot.addWidget(window)
+    failure = RuntimeError("mount failed")
+
+    def fail_mount(page):
+        raise failure
+
+    try:
+        enter(host)
+        monkeypatch.setattr(window.stack, "addWidget", fail_mount)
+        with pytest.raises(RuntimeError) as caught:
+            window.navigate("stage", {"world_id": "rain-harbor"})
+        assert caught.value is failure
+        assert host._entry_operation.disposition.opening_consumed
+        before = host.lifecycle_evidence()
+        _, missing, _ = boundary._collect_exit_evidence("UNRESOLVED")
+        assert any(item.reason == "opening_presentation_unproved" for item in missing)
+        assert host.lifecycle_evidence() == before
+        assert host.take_opening() == ""
+        assert boundary.request() is False
+        assert boundary.exit_assessment.state != "READY"
+    finally:
+        app.removeEventFilter(boundary)
+        host.close()
+
+
+@pytest.fixture
+def p413_stage(qtbot, tmp_path):
+    from anchor_desktop.app import MainWindow
+
+    host = gateway(tmp_path, object())
+    window = MainWindow(host)
+    qtbot.addWidget(window)
+    try:
+        enter(host)
+        yield host, window
+    finally:
+        host.close()
+
+
+def _p413_open(window):
+    window.navigate("stage", {"world_id": "rain-harbor"})
+    page = window.stack.currentWidget()
+    page.opening.timer.stop()
+    return page
+
+
+@pytest.mark.parametrize("mode", ["short", "finish", "skip", "early_input"])
+def test_p413_opening_requires_all_four_facts(p413_stage, monkeypatch, mode):
+    from anchor_desktop.widgets import TypewriterOpening
+
+    host, window = p413_stage
+    operation = host._entry_operation
+    if mode == "short":
+        operation.disposition.publication["opening_prepare"].result = "序"
+        host._opening_pending = "序"
+    before_mount = []
+    add_widget = window.stack.addWidget
+
+    def mount(page):
+        before_mount.append(page.delivery_evidence().items[0])
+        return add_widget(page)
+
+    monkeypatch.setattr(window.stack, "addWidget", mount)
+    page = _p413_open(window)
+    assert isinstance(page.opening, TypewriterOpening)
+    assert before_mount[0].received and not before_mount[0].mounted
+    assert before_mount[0].content_ready == (mode == "short")
+    assert before_mount[0].state != "DELIVERED_TO_PAGE"
+    if mode != "short":
+        assert page.delivery_evidence().items[0].state == "COMPONENT_CREATED"
+    if mode == "finish":
+        page.opening.finish()
+    elif mode == "skip":
+        page.opening.skip_button.click()
+    elif mode == "early_input":
+        monkeypatch.setattr(host, "submit_input", lambda text: "input")
+        page.input_area.setPlainText("查看周围")
+        page.submit_action()
+        page._task_timer.stop()
+    evidence = window.delivery_evidence()[0]
+    item = evidence.items[0]
+    assert item.state == "DELIVERED_TO_PAGE"
+    assert item.received and item.content_ready and item.mounted and item.selected
+    assert item.read.page is evidence.page and item.read.binding.operation == id(operation)
+    assert item.read.binding.session == id(host._active)
+    assert item.read.binding.attempt == operation.disposition.attempt.attempt_id
+    assert item.presentation == item.user_confirmation == "UNKNOWN"
+    assert page.opening.text_label.text() == page.opening._text
+    assert host.take_opening() == ""
+    assert host.delivery_evidence().reads[-1].outcome == "ALREADY_CONSUMED"
+    page.opening.finish()
+    assert window.delivery_evidence()[0] == evidence
+    assert all(r.state == "SKIPPED_STARTUP" for r in evidence.items[1:])
+
+
+def test_p413_full_write_failure_cannot_use_finished_flag(p413_stage, monkeypatch):
+    _, window = p413_stage
+    page = _p413_open(window)
+    error = RuntimeError("write failed")
+    writes = []
+
+    def fail(text):
+        writes.append(text)
+        raise error
+
+    monkeypatch.setattr(page.opening.text_label, "setText", fail)
+    with pytest.raises(RuntimeError) as caught:
+        page.opening.finish()
+    assert caught.value is error and page.opening._finished
+    item = window.delivery_evidence()[0].items[0]
+    assert item.state == "FAILED" and item.failure[0] is error
+    assert item.failure[1] is not None and not item.content_ready
+    page.opening.finish()
+    assert writes == [page.opening._text]
+
+
+@pytest.mark.parametrize("site", ["widget", "construction", "mount", "select", "wrong_page"])
+def test_p413_failed_stage_preserves_its_own_history(p413_stage, monkeypatch, site):
+    from anchor_desktop.pages import StagePage
+
+    host, window = p413_stage
+    failure = RuntimeError(site)
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append(site)
+        raise failure
+
+    if site == "widget":
+        monkeypatch.setattr(StagePage, "_animated_entry", fail)
+    elif site == "construction":
+        # Scope injection to this host. Other pages may have a pending model timer.
+        monkeypatch.setattr(host, "model_status", fail)
+    elif site == "mount":
+        def fail_mount(page):
+            page.opening.timer.stop()
+            fail()
+
+        monkeypatch.setattr(window.stack, "addWidget", fail_mount)
+    elif site == "select":
+        def fail_select(page):
+            page.opening.timer.stop()
+            fail()
+
+        monkeypatch.setattr(window.stack, "setCurrentWidget", fail_select)
+    else:
+        monkeypatch.setattr(window.stack, "setCurrentWidget", lambda page: None)
+    if site == "wrong_page":
+        window.navigate("stage", {"world_id": "rain-harbor"})
+        page = window._widgets[id(window.navigation.current)]
+        page.opening.finish()
+    else:
+        with pytest.raises(RuntimeError) as caught:
+            window.navigate("stage", {"world_id": "rain-harbor"})
+        assert caught.value is failure and calls == [site]
+    history = window.delivery_evidence()[0]
+    assert history.items[0].received
+    assert history.items[0].state != "DELIVERED_TO_PAGE"
+    assert host.take_opening() == ""
+    assert ("MOUNTED" in [name for name, _ in history.events]) == (site in {"select", "wrong_page"})
+    if site != "wrong_page":
+        errors = [e for _, e in history.events if e]
+        assert errors[0][0] is failure and errors[0][1] is not None
+
+
+def test_p413_hidden_page_finishes_then_returns_without_redelivery(p413_stage):
+    host, window = p413_stage
+    page = _p413_open(window)
+    reads = host.delivery_evidence().reads
+    window.toggle_archive()
+    page.opening.finish()
+    evidence = window.delivery_evidence()[0]
+    assert evidence.items[0].state == "CONTENT_READY" and not evidence.items[0].selected
+    window.toggle_archive()
+    assert window.stack.currentWidget() is page
+    assert window.delivery_evidence()[0].items[0].state == "DELIVERED_TO_PAGE"
+    assert host.delivery_evidence().reads == reads
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_p413_removal_and_destruction_preserve_history(p413_stage, completed):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    host, window = p413_stage
+    page = _p413_open(window)
+    if completed:
+        page.opening.finish()
+    window.navigate("__reset_worlds__", {})
+    history = window.delivery_evidence()[0]
+    assert "REMOVED" in [name for name, _ in history.events]
+    assert history.events[-1][0] == "DELETE_REQUESTED"
+    page.opening.finish()
+    QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
+    history = window.delivery_evidence()[0]
+    assert history.events[-1][0] == "DESTROYED"
+    assert history.items[0].state == ("DELIVERED_TO_PAGE" if completed else "INTERRUPTED")
+    assert host.take_opening() == ""
+    assert window.delivery_evidence()[0] == history
+
+
+def test_p413_old_page_cannot_consume_new_session_or_claim_its_receipt(p413_stage):
+    host, window = p413_stage
+    old = _p413_open(window)
+    first = old.delivery_evidence().items[0]
+    host.leave_world()
+    enter(host)
+    assert old._append_display() == ()
+    assert old.delivery_evidence().reads[-1].outcome == "CONFLICT"
+    assert host._display_counts == (0, 0, 0, 0, 0)
+    new = _p413_open(window)
+    new.opening.finish()
+    old.opening.finish()
+    old_history, new_history = window.delivery_evidence()
+    assert old_history.items[0].read is first.read
+    assert old_history.items[0].state == "CONTENT_READY"
+    assert new_history.items[0].state == "DELIVERED_TO_PAGE"
+    assert old_history.page is not new_history.page
+    assert first.read.binding.output is not new_history.items[0].read.binding.output
+    assert len(host.delivery_evidence().outputs) == 2
+
+
+def test_p413_record_failure_keeps_original_write_failure(p413_stage, monkeypatch):
+    _, window = p413_stage
+    page = _p413_open(window)
+    primary = RuntimeError("text")
+    secondary = RuntimeError("receipt")
+
+    def fail(*args):
+        raise primary
+
+    def fail_receipt(*args):
+        raise secondary
+
+    monkeypatch.setattr(page.opening.text_label, "setText", fail)
+    monkeypatch.setattr(page._delivery, "_publish", fail_receipt)
+    with pytest.raises(RuntimeError) as caught:
+        page.opening.finish()
+    assert caught.value is primary
+    evidence = window.delivery_evidence()[0]
+    assert evidence.items[0].state == "UNKNOWN"
+    assert evidence.items[0].failure[0] is primary
+    assert evidence.recording_failures[0][1] is secondary
+
+
+def test_p413_reselection_revalidates_component_and_does_not_trust_old_text(p413_stage):
+    _, window = p413_stage
+    page = _p413_open(window)
+    window.toggle_archive()
+    page.opening.finish()
+    assert page.delivery_evidence().items[0].content_ready
+    page.opening.text_label.setText("changed")
+    window.toggle_archive()
+    assert page.delivery_evidence().items[0].state == "CONFLICT"
+
+
+def test_p413_late_callback_cannot_substitute_another_component(p413_stage):
+    _, window = p413_stage
+    page = _p413_open(window)
+    original = page.opening
+    replacement = page._animated_entry(original._text, "replacement")
+    replacement.finish()
+    original._delivery_write(replacement, None)
+    assert page.delivery_evidence().items[0].state == "CONFLICT"
+    original.finish()
+    assert page.delivery_evidence().items[0].state == "CONFLICT"
+
+
+def test_p413_absent_opening_requires_explicit_publication(tmp_path):
+    host = gateway(tmp_path, object())
+    package = host.catalog.package("rain-harbor")
+    host.catalog._packages["rain-harbor"] = replace(package, opening="")
+    try:
+        assert host.take_opening() == ""
+        enter(host)
+        assert host.take_opening() == ""
+        first, second = host.delivery_evidence().reads
+        assert first.outcome == "UNAVAILABLE" and first.reason == "NOT_READY"
+        assert second.outcome == "NOT_APPLICABLE" and not second.items
+        assert not host._entry_operation.disposition.opening_consumed
+        host.begin_save()
+        host._save.result(timeout=5)
+        save_id = host.save_status().save_id
+        host.leave_world()
+        host.catalog._packages["rain-harbor"] = package
+        enter(host, restoring=save_id)
+        assert host.take_opening() == ""
+        restored = host.delivery_evidence().reads[-1]
+        assert restored.outcome == "NOT_APPLICABLE" and not restored.items
+        assert restored.binding.session != second.binding.session
+    finally:
+        host.close()
+
+
+def test_p413_generation_sampling_failure_keeps_startup_and_marks_unknown(p413_stage, monkeypatch):
+    host, window = p413_stage
+    fence = host._active.runtime.write_fence
+
+    def unavailable(instance):
+        assert not host._lock.held_by_current_thread()
+        raise RuntimeError("generation unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(fence), "restore_generation", property(unavailable))
+        page = _p413_open(window)
+        page.opening.finish()
+    history = window.delivery_evidence()[0]
+    assert history.items[0].received and history.items[0].content_ready
+    assert history.items[0].state == "UNKNOWN"
+    assert history.items[0].read.binding.generation is None
+    assert host.take_opening() == ""
+    assert all(item.state != "DELIVERED_TO_PAGE" for item in history.items)
+
+
+def test_p413_late_writes_keep_original_item_and_component_after_destruction(p413_stage):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from cognitive_world.core.no_result import NoResultReason, _issue_no_result_state
+
+    host, window = p413_stage
+    for request_id in ("aside-1", "aside-2"):
+        state = _issue_no_result_state(request_id, NoResultReason.UNRESOLVED_ATTEMPT, "b" * 64)
+        host._active.player_service.presentation.publish_narrative_fallback(state, "还需要更多线索。")
+    page = _p413_open(window)
+    original = page.delivery_evidence()
+    items = [r for r in original.items if r.item.kind in {"opening", "narrative"}]
+    assert [r.state for r in items] == ["COMPONENT_CREATED", "QUEUED", "QUEUED"]
+    window.navigate("__reset_worlds__", {})
+    page.opening.skip_button.click()
+    page.opening._delivery_write(page.opening, None)
+    QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
+
+    history = window.delivery_evidence()[0]
+    assert history.page is original.page and len(history.late_writes) == 3
+    assert [event.item.kind for event in history.late_writes] == ["opening", "narrative", "narrative"]
+    assert [event.item.source.request_id for event in history.late_writes[1:]] == ["aside-1", "aside-2"]
+    assert len({event.component for event in history.late_writes}) == 3
+    for event, prior in zip(history.late_writes, items, strict=True):
+        assert event.read_identity is prior.read.identity and event.item is prior.item
+        retained = next(item for item in history.items if item.item is event.item)
+        assert event.component is retained.component
+        assert event.outcome == "RETURNED" and event.failure is None
+        assert history.events[event.sequence][0] == "LATE_WRITE"
+        assert retained.state == "INTERRUPTED" and not retained.selected
+    assert [event.sequence for event in history.late_writes] == sorted(
+        event.sequence for event in history.late_writes
+    )
+    assert history.events[-1][0] == "DESTROYED"
+    assert host.take_opening() == ""
+
+
+def test_p413_late_write_failure_keeps_primary_and_never_confirms_page(p413_stage, monkeypatch):
+    _, window = p413_stage
+    page = _p413_open(window)
+    item = page.delivery_evidence().items[0]
+    window.navigate("__reset_worlds__", {})
+    error = RuntimeError("late text failure")
+    calls = []
+
+    def fail(text):
+        calls.append(text)
+        raise error
+
+    monkeypatch.setattr(page.opening.text_label, "setText", fail)
+    with pytest.raises(RuntimeError) as caught:
+        page.opening.finish()
+    assert caught.value is error
+    page.opening.finish()
+    history = window.delivery_evidence()[0]
+    late, = history.late_writes
+    assert late.read_identity is item.read.identity and late.component is item.component and late.item is item.item
+    assert late.outcome == "FAILED" and late.failure[0] is error and late.failure[1] is not None
+    assert history.items[0].state != "DELIVERED_TO_PAGE" and calls == [page.opening._text]
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_p413_receipt_failure_preserves_confirmed_full_write(p413_stage, monkeypatch, partial):
+    host, window = p413_stage
+    page = _p413_open(window)
+    original = page._delivery._publish
+    error = RuntimeError("content receipt failed")
+    writes = []
+
+    def publish(index, item):
+        if item.state == "CONTENT_READY":
+            writes.append(item)
+            if partial:
+                original(index, item)
+            raise error
+        original(index, item)
+
+    monkeypatch.setattr(page._delivery, "_publish", publish)
+    page.opening.finish()
+    history = window.delivery_evidence()[0]
+    item = history.items[0]
+    assert len(writes) == 1 and item.component is writes[0].component
+    assert page.opening.text_label.text() == page.opening._text
+    assert page.action_effect_history.indexOf(page.opening) >= 0
+    assert window.stack.currentWidget() is page
+    assert item.state == "UNKNOWN" and item.received and item.content_ready
+    assert not item.mounted and not item.selected
+    assert history.recording_failures[0][1] is error and history.recording_failures[0][2] is not None
+    window.toggle_archive()
+    window.toggle_archive()
+    assert window.delivery_evidence()[0].items[0] == item
+    assert host.take_opening() == "" and len(writes) == 1
+
+
+@pytest.mark.parametrize("case", ["E01", "E02", "E03", "E04", "E05"])
+def test_p418_opening_path(p413_stage, monkeypatch, case):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from anchor_desktop.pages import StagePage
+
+    host, window = p413_stage
+    if case == "E01":
+        def fail(*args, **kwargs):
+            raise RuntimeError("construction")
+
+        monkeypatch.setattr(StagePage, "_animated_entry", fail)
+        with pytest.raises(RuntimeError, match="construction"):
+            _p413_open(window)
+    else:
+        page = _p413_open(window)
+        if case in ("E02", "E03"):
+            if case == "E03":
+                page.opening.finish()
+            window.navigate("__reset_worlds__", {})
+            QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
+        elif case == "E04":
+            window.toggle_archive()
+            page.opening.finish()
+        else:
+            page._delivery.removed()
+    before = host.delivery_evidence().reads
+    receipt = window.delivery_evidence()[0].items[0]
+    if case == "E05":
+        read = window.delivery_evidence
+        samples = []
+
+        def late_conflict():
+            if len(samples) == 1:
+                page._delivery.content_written(0, object(), "other")
+            samples.append(read())
+            return samples[-1]
+
+        monkeypatch.setattr(window, "delivery_evidence", late_conflict)
+    row, = [r for r in window._responsibility_diagnostics().rows
+            if r.domain == "page_path" and r.identity[0] == "S6"]
+    assert row.identity[1:] == (id(receipt.read.identity), id(receipt.item))
+    assert row.original_owner is None and row.obligation_blocked == "UNKNOWN"
+    if case == "E01":
+        assert row.path_blocked == "UNKNOWN" and receipt.received
+    elif case == "E02":
+        assert row.path_blocked == "BLOCKED" and row.eligibility == "EXPIRED"
+    elif case == "E03":
+        assert row.path_blocked == "NOT_APPLICABLE" and row.residual == "NONE"
+    elif case == "E04":
+        assert row.path_blocked == "UNKNOWN" and not row.facts[2]
+    else:
+        assert row.validity == "CONFLICT" and "page_history" in row.stale
+        assert samples[1][0].late_writes[-1].item is receipt.item
+        updated, = [r for r in window._responsibility_diagnostics().rows
+                    if r.domain == "page_path" and r.identity == row.identity and r.owner == row.owner]
+        assert updated.facts[-1][-1][1] == "CONFLICT" and updated.validity == "CONFLICT"
+    assert host._entry_operation.disposition.opening_consumed
+    assert host.delivery_evidence().reads == before

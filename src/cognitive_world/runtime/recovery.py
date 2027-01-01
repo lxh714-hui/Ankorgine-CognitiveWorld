@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import base64
 import json
 from enum import Enum
@@ -18,6 +18,9 @@ from cognitive_world.runtime.reconstruction import (
     _STAGED_RUNTIME_SEAL,
 )
 from cognitive_world.runtime.runtime import SimulationRuntime
+from cognitive_world.runtime.scheduler import (
+    _RuntimeSchedulerHistory, _capture_runtime_scheduler_history,
+)
 from cognitive_world.event.history import EventHistory
 from cognitive_world.runtime.write_fence import _RESTORE_COORDINATOR_AUTHORITY
 
@@ -73,24 +76,142 @@ class RuntimePublication:
     publication_generation: int
 
 
+@dataclass(frozen=True)
+class _RuntimeRetirementHistory:
+    publication_generation: int
+    session_id: str
+    before_freeze: _RuntimeSchedulerHistory | None
+    frozen: _RuntimeSchedulerHistory
+    custody: str = "RECORDED"
+
+
+@dataclass(frozen=True, eq=False)
+class _SlotHistoryEvidence:
+    """Transient pins for one diagnostic pass, never stored on the Slot."""
+    publication: RuntimePublication
+    entries: tuple[_RuntimeRetirementHistory, ...]
+    gaps: tuple[tuple[int, _RuntimeRetirementHistory], ...]
+
+
+def _try_unowned(lock):
+    # Recursive acquisition could expose a half-published pointer or history.
+    owned = getattr(lock, "_is_owned", None)
+    return owned is not None and not owned() and lock.acquire(blocking=False)
+
+
 class ActiveRuntimeSlot:
     """The sole synchronized active Runtime reference for one host session."""
 
+    def __new__(cls, *args, **kwargs):
+        instance = super().__new__(cls)
+        from .creation_custody import retain_creation_resource
+        retain_creation_resource("slot", instance)
+        instance._initialization_lock = RLock()
+        instance._initialization = ("allocated", None)
+        instance._initialization_failures = ()
+        return instance
+
     def __init__(self, runtime: SimulationRuntime) -> None:
-        if type(runtime) is not SimulationRuntime:
-            raise TypeError("active slot requires canonical SimulationRuntime")
-        if runtime.write_fence.frozen or runtime.write_fence.staged_only or runtime.write_fence.retired:
-            raise ValueError("initial Runtime must be active and writable")
-        self._runtime = runtime
-        self._state = RestoreState.ACTIVE
-        self._publication_generation = 0
-        self._lock = RLock()
-        self._coordinator = None
-        _claim_active_slot(self, runtime)
+        control = getattr(self, "_initialization_lock", None)
+        if control is None:
+            raise PermissionError("Slot has no initialization control")
+        owner = object()
+        try:
+            with control:
+                if self._initialization[0] != "allocated":
+                    raise PermissionError("Slot initialization is one-shot")
+                self._initialization = ("initializing", owner)
+            if type(runtime) is not SimulationRuntime:
+                raise TypeError("active slot requires canonical SimulationRuntime")
+            if runtime.write_fence.frozen or runtime.write_fence.staged_only or runtime.write_fence.retired:
+                raise ValueError("initial Runtime must be active and writable")
+            self._runtime = runtime
+            self._state = RestoreState.ACTIVE
+            self._publication_generation = 0
+            self._scheduler_history: list[_RuntimeRetirementHistory] = []
+            self._scheduler_history_gaps: dict[int, _RuntimeRetirementHistory] = {}
+            self._lock = RLock()
+            self._coordinator = None
+            _claim_active_slot(self, runtime)
+            with control:
+                if self._initialization[1] is not owner:
+                    raise PermissionError("Slot initialization owner changed")
+                # One reference publication commits state and releases ownership.
+                self._initialization = ("complete", None)
+        except BaseException as original:
+            original_traceback = original.__traceback__
+            try:
+                with control:
+                    if self._initialization[1] is owner:
+                        self._initialization_failures = ((original, original_traceback),)
+                        self._initialization = ("failed", None)
+            except BaseException as terminal:
+                # Diagnostics do not authorize another lock acquisition or
+                # shared write. Preserve existing evidence; expose both failures
+                # through the established propagation chain instead.
+                if isinstance(original, Exception) and not isinstance(terminal, Exception):
+                    raise
+                raise original.with_traceback(original_traceback) from terminal
+            raise
+
+    def _require_initialized(self) -> None:
+        control = getattr(self, "_initialization_lock", None)
+        if control is None:
+            raise PermissionError("Slot has no initialization control")
+        with control:
+            if self._initialization[0] != "complete":
+                raise PermissionError("Slot initialization is incomplete or failed")
 
     def snapshot(self) -> RuntimePublication:
+        self._require_initialized()
         with self._lock:
             return RuntimePublication(self._runtime, self._state, self._publication_generation)
+
+    def _try_scheduler_history_evidence(self) -> _SlotHistoryEvidence | None:
+        """Observe existing custody only. A busy or partial Slot is not an empty Slot."""
+        control = getattr(self, "_initialization_lock", None)
+        if not _try_unowned(control):
+            return None
+        try:
+            if self._initialization[0] != "complete":
+                return None
+        finally:
+            control.release()
+        # Initialization is one-shot. Do not nest either lock with a Scheduler read.
+        if not _try_unowned(self._lock):
+            return None
+        try:
+            return _SlotHistoryEvidence(
+                RuntimePublication(self._runtime, self._state, self._publication_generation),
+                tuple(list.__iter__(self._scheduler_history)),
+                tuple(dict.items(self._scheduler_history_gaps)),
+            )
+        finally:
+            self._lock.release()
+
+    def scheduler_history(self) -> tuple[_RuntimeRetirementHistory, ...]:
+        self._require_initialized()
+        with self._lock:
+            by_generation = {entry.publication_generation: entry for entry in self._scheduler_history}
+            by_generation.update(self._scheduler_history_gaps)
+            return tuple(by_generation[generation] for generation in sorted(by_generation))
+
+    def _retain_scheduler_history_locked(self, history: _RuntimeRetirementHistory) -> None:
+        try:
+            self._scheduler_history.append(history)
+        except Exception:
+            # Keep the known receipts outside the failed store. If the append
+            # wrote before raising, the gap also qualifies that same entry.
+            self._scheduler_history_gaps[history.publication_generation] = replace(
+                history, custody="UNKNOWN",
+            )
+
+    def _retain_failed_swap_history(
+        self, expected: SimulationRuntime, history: _RuntimeRetirementHistory,
+    ) -> None:
+        with self._lock:
+            if self._runtime is expected and self._publication_generation == history.publication_generation:
+                self._retain_scheduler_history_locked(history)
 
     @property
     def current(self) -> SimulationRuntime:
@@ -101,6 +222,7 @@ class ActiveRuntimeSlot:
         return self.snapshot().state
 
     def _bind_coordinator(self, coordinator: "RestoreCoordinator") -> None:
+        self._require_initialized()
         with self._lock:
             current = None if self._coordinator is None else self._coordinator()
             if current is not None and current is not coordinator:
@@ -108,6 +230,7 @@ class ActiveRuntimeSlot:
             self._coordinator = ref(coordinator)
 
     def _set_state(self, coordinator: "RestoreCoordinator", state: RestoreState) -> None:
+        self._require_initialized()
         with self._lock:
             if self._coordinator is None or self._coordinator() is not coordinator:
                 raise PermissionError("only the bound RestoreCoordinator may change slot state")
@@ -116,7 +239,9 @@ class ActiveRuntimeSlot:
     def _publish(
         self, coordinator: "RestoreCoordinator", expected: SimulationRuntime,
         replacement: SimulationRuntime,
+        *, scheduler_history: _RuntimeRetirementHistory | None = None,
     ) -> None:
+        self._require_initialized()
         with self._lock:
             if self._coordinator is None or self._coordinator() is not coordinator:
                 raise PermissionError("only the bound RestoreCoordinator may publish a Runtime")
@@ -131,6 +256,8 @@ class ActiveRuntimeSlot:
             self._runtime = replacement
             self._publication_generation += 1
             self._state = RestoreState.ACTIVE_NEW
+            if scheduler_history is not None:
+                self._retain_scheduler_history_locked(scheduler_history)
 
 
 class RestoreCoordinator:
@@ -168,10 +295,17 @@ class RestoreCoordinator:
         its old generation is never restored. Any uncertain post-freeze failure
         leaves the slot frozen in RECOVERY_REQUIRED rather than allowing two writers.
         """
+        prior_publication = None
+        try:
+            prior_publication = self.slot.snapshot()
+            before_freeze = _capture_runtime_scheduler_history(prior_publication.runtime)
+        except BaseException:
+            before_freeze = None
         with self._lock:
             if self._state is RestoreState.RECOVERY_REQUIRED:
                 raise RuntimeRestoreError(self._state, "manual recovery is required")
-            old = self.slot.current
+            active = self.slot.snapshot()
+            old = active.runtime
             if self._state not in (RestoreState.ACTIVE, RestoreState.ACTIVE_NEW):
                 raise RuntimeRestoreError(self._state, "another restore is already in progress")
             prior_state = self._state
@@ -209,6 +343,19 @@ class RestoreCoordinator:
                 self._last_failure = failure
                 raise failure from error
 
+            # The old fence has returned and the slot and staged writer locks
+            # are free. Scheduler retention uses only a nonblocking capture.
+            try:
+                frozen_history = _capture_runtime_scheduler_history(old)
+            except BaseException:
+                frozen_history = _RuntimeSchedulerHistory(None, None)
+            scheduler_history = _RuntimeRetirementHistory(
+                active.publication_generation,
+                old.write_fence.session_id,
+                before_freeze if prior_publication is not None and prior_publication.runtime is old
+                and prior_publication.publication_generation == active.publication_generation else None,
+                frozen_history,
+            )
             try:
                 self._validate_staged(staged, old)
             except Exception as error:
@@ -260,19 +407,23 @@ class RestoreCoordinator:
                 except Exception:
                     integrity_failure = True
                     raise
-                self.slot._publish(self, old, staged.runtime)
+                self.slot._publish(self, old, staged.runtime, scheduler_history=scheduler_history)
                 published = True
 
             try:
                 # Agent registration has its own lock and is not governed by
-                # RuntimeWriteFence. Hold both across final validation/swap.
-                with staged.runtime.context.agent_registry.snapshot_scope():
+                # RuntimeWriteFence. Match checkpoint's Fence -> Registry order
+                # and hold both across the existing final validation/swap.
+                with staged.runtime.write_fence._lock, \
+                        staged.runtime.context.agent_registry.snapshot_scope():
                     staged.runtime.write_fence._activate_staged_and_publish(
                         _RESTORE_COORDINATOR_AUTHORITY, publish_atomically,
                         validate=validate_for_publication,
                     )
             except Exception as error:
                 staged.runtime.stop()
+                if not published and old.write_fence.retired:
+                    self.slot._retain_failed_swap_history(old, scheduler_history)
                 if integrity_failure:
                     self._state = RestoreState.RECOVERY_REQUIRED
                     self.slot._set_state(self, RestoreState.RECOVERY_REQUIRED)

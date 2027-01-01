@@ -38,9 +38,16 @@ class Choices:
             candidate("approach","Move",self.route,"walk through the passage","locomotion"))
 
 class Scores:
+    def decision_descriptor(self):
+        return {'schema_id': 'test-fixed-physical-scores', 'schema_version': 1,
+                'configuration': {'open': .9, 'approach': .8, 'wait': .1}}
+
     def evaluate(self,situation,candidates):
         return tuple(CandidateEvaluation(c.candidate_id,{"open":.9,"approach":.8,"wait":.1}[c.candidate_id],(),c.uncertainties) for c in candidates)
 class NoReview:
+    def decision_descriptor(self):
+        return {'schema_id': 'test-no-review', 'schema_version': 1, 'configuration': {}}
+
     def should_review(self,*args):return False
 
 
@@ -131,6 +138,21 @@ def test_actual_consumption_changes_next_choice_and_movement_releases_penalty():
     assert host.memory.get_memory(record.consumption.proof_id)==before[1]
     assert tuple(rt.context.event_history.get_events())==before[2]
     assert len([e for e in before[2] if e.has_trusted_source("resolution")])==3
+
+
+def test_selection_context_retains_consumption_proof_and_applicability_reads():
+    host = Host()
+    failure = host.advance()
+    host.consume()
+    movement = host.advance()
+    feedback = movement.execution.proposal._selection_context.projection['inputs']['feedback']
+    assert len(feedback['consumption_proofs']) == 1
+    assert feedback['consumption_proofs'][0]['source_event_id'] == failure.execution.event.id
+    checks = [check for row in feedback['evaluation_audit']
+              for check in row['reach_applicability']]
+    assert checks and any(check['applicable'] for check in checks)
+    assert all(check['event_id'] == failure.execution.event.id for check in checks)
+    assert all(check['reads'] and check['reach'] for check in checks)
 
 
 def test_feedback_proof_and_penalty_restore_without_resigning(tmp_path,monkeypatch):

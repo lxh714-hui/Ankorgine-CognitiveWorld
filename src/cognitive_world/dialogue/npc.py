@@ -179,6 +179,8 @@ class NpcDialogueService:
                          cognition: object, simulation_tick: object) -> NpcDialogueDelivery:
         """Validate the selected proposal again, then commit delivery under the fence."""
         self.write_fence.require_candidate_origin(proposal.runtime_write_permit)
+        from cognitive_world.cognition.action_expectation_source import require_current_selection
+        require_current_selection(proposal, issuer=self.processor.action_expectations)
         if proposal.agent_id != getattr(agent, "agent_id", None):
             raise PermissionError("communication proposal owner does not match sender")
         metadata = proposal.metadata
@@ -186,7 +188,8 @@ class NpcDialogueService:
         if metadata.get("candidate_source") != NPC_COMMUNICATION_STRATEGY:
             raise PermissionError("selected proposal is not an authorized communication candidate")
         selected_id = metadata.get("selected_candidate_id")
-        trace = metadata.get("decision_trace")
+        from cognitive_world.cognition.action_expectation_source import proposal_trace
+        trace = proposal_trace(proposal, require_current=True)
         selected_trace = next((item for item in trace if isinstance(item, dict)
                                and item.get("candidate_id") == selected_id), None) \
             if isinstance(trace, (tuple, list)) else None
@@ -292,6 +295,9 @@ class NpcDialogueService:
             dialogue_payload=payload,
         )
         with self.write_fence.commit_scope():
+            require_current_selection(proposal, issuer=self.processor.action_expectations)
+            from cognitive_world.dialogue.source import bind_npc_input, _NPC_INPUT_ISSUANCE
+            bind_npc_input(self, proposal, event, authority=_NPC_INPUT_ISSUANCE)
             evidence = self.processor.dispatch_with_evidence(event)
             if not evidence.has_trusted_source(event):
                 raise PermissionError("NPC dialogue Event evidence is invalid")

@@ -369,6 +369,8 @@ Never solve a temporary problem by damaging the permanent architecture.
 - Long-running LLM inference, retrieval, or physical computation must not execute synchronously on a UI main thread. Expose asynchronous submission/result interfaces at the application boundary; keep toolkit Signals and Web callbacks in adapters. Do not prescribe a thread/process model without a runtime requirement.
 - Bind background task results to their request and relevant Runtime session/restore generation. Define cancellation, timeout, duplicate submission, exception, shutdown, and stale-result behavior. A task has no write authority and must re-enter RuntimeWriteFence, authorization, Resolution, and EventProcessor before committing state.
 - A thread handoff must explicitly carry the original operation capability; do not capture a replacement permit after slow work. Cancellation must serialize with the final write boundary and state its linearization point. If the commit section has begun, cancellation cannot imply rollback.
+- Separate Future settlement from business-effect confirmation. Bind results to the exact originating operation and revalidate identity and eligibility at actual stage entry. Sample Futures and perform external effects outside the coordination lock. Use the lock to linearize qualification with entry and result attribution.
+- Expose terminal failure only when exact operation evidence supports it. Preserve the original exception and captured traceback in internal evidence and keep uncertain effects unresolved. Bound synchronization to the required handoff and publication decisions.
 - Potentially unbounded authorization/retrieval scans must not be hidden in a synchronous task-admission call. Perform them on the worker under a consistent view of the original Runtime generation, then revalidate any action target at the normal authority boundary.
 - An embedding or other semantic retrieval provider receives only owner- and Character-authorized, semantically retrievable Memory text under an explicitly approved data destination. Derived vectors and similarity scores are candidate hints, never access grants, Event anchors, facts, or causal evidence. Recheck canonical Memory before use, bound added scans/results, and preserve lexical retrieval when the optional provider fails. A slow provider must run off the UI main thread.
 - Keep execution completion independent from Presentation delivery. Re-delivery of a committed Event must read canonical completed history, repeat current Presentation authorization and Gateway deduplication, and never repeat interpretation, Resolution, or Event dispatch.
@@ -377,6 +379,107 @@ Never solve a temporary problem by damaging the permanent architecture.
 - Construct client DTOs from explicit authorized field allowlists. Never serialize full Event, Observation, EventHistory, WorldState, RuntimeContext, cognition objects, Store objects, signatures, internal provenance, or arbitrary metadata. Keep confirmed facts, Observations, clarification, Narrative Fallback, progress, and error/recovery messages in distinct typed contracts.
 - DTOs expose only recipient-necessary fields and detached values. Add fields only after a necessity, authorization, safety, and compatibility review. Internal errors and traces remain in diagnostics; client status uses bounded non-sensitive codes and safe text.
 - Every cross-layer slice must review these dependency, async-lifecycle, projection, and failure-isolation rules and add tests for the affected boundaries. If a slice spans multiple modules or reveals contract drift, propose a bounded central review; do not expand a clear local change solely to satisfy process.
+
+### Desktop Gateway disposition and delivery
+
+- Use the original creation Operation to retain exact Future, Attempt and Session identity, disposition ownership and evidence. The existing Gateway lock orders the one-shot ADOPT/REJECT authorization against Close. Run the authorized domain call outside that lock. After Close, the original caller may record its result, while new foreground, Handles and Opening publication remains barred. Retained evidence grants neither takeover nor replay. Preserve UNKNOWN and the original failure evidence.
+- Use one exact readiness predicate for all Gateway entry status paths. A returned ADOPT call, complete Gateway publication, Opening consumption and actual page presentation require distinct evidence. Preserve partial effects without claiming readiness or repeating the domain call. Opening consumption is one-shot, including after page construction failure or uncertain delivery.
+- Maintain the [F1 settlement and eligibility boundary](ARCHITECTURE.md#p42-f1--gateway-stage-eligibility-and-removal-observation) and the existing P4.1 Close path. Historical observation supplies no new Session Close authority. An ADOPTed Session unselected by Close remains the unresolved D3 obligation. Gateway readiness and local Close evidence do not establish Application Exit. See the [accepted F2 contract](ARCHITECTURE.md#p42-f2--gateway-disposition-readiness-and-opening).
+
+### D3-AUTH-01 Claim lifetime
+
+- The original invocation owns its exact disposition Claim from before installation through return or unwind. Finalize under the Gateway lock against the exact Operation, disposition, Claim, and invocation token. Invalidate the token before retiring the live Claim and make effective retirement one-shot.
+- Establish conditional authorization only at the first Close cutoff for the exact eligible incumbent ADOPT Claim. Require a confirmed normal ADOPT return, terminal publication, and positive foreground non-entry before the original caller consumes it. Record entry evidence before effects. Failed entry recording blocks the corresponding effect.
+- Expire unused conditional grants on abandonment. Observers have no successor authority. Preserve consumed grants, retained identities, and original exceptions and tracebacks. Cleanup-recording failure must fail closed and remain attributable as a separate failure.
+- Invoke the existing P4.1 Close path for the exact Session outside the Gateway lock. Local Close evidence and formal CreationAttempt responsibility release require separate proof. Future completion and worker termination each require independent evidence, as does Provider termination. Application Exit retains its unconditional veto. [Accepted P4.4-A contract](ARCHITECTURE.md#p44-a--d3-auth-01-claim-lifetime)
+
+### Lifecycle evidence and recursive lock ownership
+
+- Isolate recursive ownership accounting per lock instance and thread. Validate positive depth before release. Commit the bookkeeping decrement only after the underlying release succeeds. Preserve depth and propagate the original exception on release failure.
+- Account for synchronous Future callbacks during completion. A nested lock scope can end while the same thread still owns an outer acquisition. Record exact identities and existing facts under the owner lock. Sample live Futures and thread or timer liveness outside that lock. If reentrant observation still owns the lock, keep externally sampled facts `UNKNOWN`.
+- Publish immutable evidence snapshots with stable identities. Keep original exceptions and captured tracebacks with the originating component. Independently sampled components do not constitute an atomic snapshot.
+- Keep shutdown requests, Future and callback settlement, termination, receipt, presentation, and responsibility release distinct. Keep incomplete evidence and outstanding responsibility explicit. Observation grants no cancellation, join, shutdown, replay, disposition, or release authority. The [P4.3 contract](ARCHITECTURE.md#p43--component-owned-lifecycle-evidence) records the desktop application of these rules.
+
+### P4.6-B local relay seal and closure evidence
+
+- Enroll the original Gateway issuer only through trusted construction of the exact Coordinator. Before issuing a single-use seal request, verify the original Owner credential and fully published custody of the exact Session, Attempt, and Coordinator. The Coordinator checks the live invocation and consumes the request under its lock after ordinary admission is sealed. Keep the production trigger absent.
+- Order fresh `completion(handle)` admission and final sealing under the Coordinator lock. Keep ordinary Close behavior and invalid-handle errors. After the final seal, reject valid fresh calls synchronously with `RelayAdmissionClosed` before allocating a Future or registering a callback. Preserve issued views, finish an admitted registration at most once, and limit incumbent retries to their original authorized relays.
+- Revalidate exact child identities and owner-local generations independently. Keep producer exclusion, child settlement, and evidence validity separate. A required Close stage with `NOT_ENTERED` remains an unresolved obligation, regardless of incumbent handoff settlement or stable generations. Explicit non-applicability requires positive evidence. Observation preserves `UNKNOWN`, avoids live sampling under a reentrantly held Coordinator lock, and grants no authority to execute missing stages, replay Close, or release responsibility.
+- Keep Production Relay `OPEN` and Application Exit `PENDING / UNRESOLVED` under its `UNCONDITIONAL` veto. [Accepted P4.6-B contract](ARCHITECTURE.md#p46-b--accepted-local-relay-seal-and-closure-evidence)
+
+### P4.7 Warmup historical Job evidence
+
+- Reserve the owner-held admission before slot publication or Thread start. Keep the original exact Job through same-key replacement. Retain admissions for the process lifetime, with linear storage growth. Retirement requires separate disposition evidence.
+- Preserve the original exception and first traceback. Keep settlement-record publication separate from Future settlement entry. Retain secondary recording failures independently and preserve confirmed non-entry without replay.
+- Keep unconfirmed worker entry and body exit `UNKNOWN` after ambiguous Thread start. Observe historical jobs separately from View-local state and deduplicate exact identities without discarding missing or conflicting evidence. Preserve unlocked live sampling and the unconditional Application Exit veto. [Accepted P4.7 contract](ARCHITECTURE.md#p47--accepted-warmup-historical-job-responsibility-coverage)
+
+### P4.8 Scheduler admission and extraction evidence
+
+- Preserve distinct Admission Occurrences, their original Admission records, and exact Scheduled Object references. Keep observed ambiguity local to affected groups and preserve independently established IDs.
+- Record batch attribution as `UNKNOWN` whenever continuity cannot be established. Treat a matching snapshot of a caller-supplied list as insufficient proof of a duplicate occurrence's historical identity. Do not reconstruct edits between observations.
+- Keep extraction and caller-list detachment separate from lifecycle termination, formal responsibility release, and successor authority. [Accepted P4.8 contract](ARCHITECTURE.md#p48--accepted-scheduler-occurrence-attribution)
+
+### P4.9 Local Scheduler history custody
+
+- Keep the original Scheduler as evidence producer. Keep custody at the retiring ActiveRuntimeSlot generation, the exact bound Session / CreationAttempt, or the holder of the independent Scheduler receipt. Validate source, batch, invocation, and admission identities before accepting late evidence. Keep conflicting evidence visible as `CONFLICT` and preserve the prior verified record.
+- Use nonblocking Scheduler history capture. On observation contention, report `STALE` and preserve the last verified snapshot time and all results already known at that time. Leave uncaptured or incomplete coverage `UNKNOWN`.
+- Keep Slot custody failure attached to the retiring generation. Preserve known evidence and the existing recovery publication and Session Close outcomes. Local history reads convey no authority to replay work, take over ownership, or release responsibility. [Accepted P4.9 contract](ARCHITECTURE.md#p49--accepted-local-scheduler-history-custody)
+
+### P4.10 Exact registered Worker evidence
+
+- Bind each Gateway or Coordinator history to its original Executor. Use the public `initializer` to retain the exact Thread. Preserve registration failures and first tracebacks separately from secondary recording failures. Treat partial publication and unconfirmed startup as `UNKNOWN`.
+- Sample only confirmed Workers outside the owner lock. Skip live sampling on reentry. Revalidate the binding, membership, Thread identity, and generation before recording termination. Report `STALE` on drift and keep unverified states `UNKNOWN`.
+- Keep Worker coverage completeness and Executor termination `UNKNOWN`. Do not infer either from Future settlement, callback return, shutdown return, or the termination of every registered Worker. Observation must not invoke shutdown or join. [Accepted P4.10 contract](ARCHITECTURE.md#p410--accepted-worker-thread-termination-evidence)
+
+### P4.11 Independent Worker coverage and Executor termination findings
+
+- Keep Worker Coverage `UNKNOWN` for empty registration histories and when all registered Workers have stopped. Preserve the exact per-thread evidence established under P4.10.
+- Keep Executor Termination `UNKNOWN` after nonblocking shutdown return, Future completion or Relay settlement. Repeated reads, waiting and snapshot aggregation cannot establish either missing fact.
+- Keep observation separate from lifecycle operations. The review grants no new facility, startup tracking, termination confirmation, shutdown, join or Seal authority. [Owner decisions](REPOSITORY_STATUS.md#p411--owner-decisions-on-worker-coverage-and-executor-termination)
+
+### P4.12 Local Provider call evidence
+
+- Bind each local attempt to its original Warmup admission or player input invocation. Retain late results there. Keep transport evidence opt-in for these paths and leave opaque transport coverage `UNKNOWN`.
+- Record response close and connection close separately in that order. Preserve each stage's exact exception and first traceback even when both raise the same instance. Deduplicate only outer propagation. Preserve primary failure precedence and retain recording failures separately.
+- Keep service ownership, server execution and Provider termination independently `UNKNOWN`. Preserve the separate P4.11 findings for Worker Coverage and Executor Termination. Observation grants no service termination authority. [Accepted P4.12 contract](ARCHITECTURE.md#p412--local-provider-request-and-connection-evidence)
+
+### P4.13 Delivery evidence
+
+- Verify receipt, complete component content, mounting and selection on the same bound page before recording delivery. Keep startup skips, empty results and late writes distinct. Preserve original request, cursor and item associations where applicable.
+- Match the exact stored object. Never borrow the current generation to fill an unverified origin. Check known task and storage conflicts before returning for a missing receipt. A partial receipt identifier alone proves no acceptance.
+- Keep confirmed facts when recording fails. Observation grants no resend, retry or lifecycle authority. [Accepted contract](ARCHITECTURE.md#p413--opening-and-player-output-delivery-receipts)
+
+### P4.14 Original Task attribution
+
+- Require the [original publication evidence](ARCHITECTURE.md#p414--original-player-task-evidence) for receipts, storage recording failures and consumption. Equal request numbers, content or generations alone cannot establish origin. Verify the exact failure and its empty-result association where applicable.
+- Keep unprovable attribution `UNKNOWN`. Report unstable observations as `STALE`. A known source contradiction, including an incompatible generation even without a receipt, takes precedence as `CONFLICT`. A partial write cannot establish acceptance.
+- Reconciliation is read-only. Preserve Task status, page prompts, retry semantics and Application aggregation. No resend, retry, takeover or release authority follows from observation.
+
+### P4.15 Responsibility evidence validity
+
+- Revalidate each affected owner, membership and child identity against its own evidence. A stable parent generation cannot certify a child. Avoid nested owner locks and live sampling during unsafe reentry.
+- Keep missing evidence `UNKNOWN` and record drift as `STALE`. For input rechecks, match the original Operation independently of request number or row order. A confirmed contradiction on either read takes precedence as `CONFLICT`. Keep the original facts, conflict reason and all applicable drift reasons.
+- Invalidate unsupported positive conclusions. Local `VALID` evidence cannot establish global coverage. Producer exclusion alone cannot settle existing children. Observation grants no retry, takeover, lifecycle action, relay seal, responsibility release or exit authority.
+
+### P4.16 Local retirement discovery
+
+- Expand only a verified original Attempt and Slot publication. Keep unverified Runtime identity, missing intervals, incomplete publication and unavailable first Slot reads `UNKNOWN`. A custody gap still qualifies a matching record even when the append succeeded before raising.
+- Read initialization and Slot state separately without waiting or recursively entering an owned lock. Release the Slot lock before reading Scheduler receipts. Recheck the binding, publication, membership, retirement sources and affected batches independently.
+- Preserve earlier facts and sample times. Mark a contended Scheduler fallback, a lost Slot recheck or observed version drift `STALE`. Record contradictory identities or sources as `CONFLICT` even when drift also occurs. A valid record alone cannot establish complete historical coverage.
+- Limit temporary references to the diagnostic pass. Discovery must not extend custody, create retirement records, trigger recovery or Close, seal relays, transfer authority or release responsibilities.
+
+### P4.17 CreationAttempt evidence
+
+- Verify original Gateway, Attempt, Operation, submission and Future associations. Keep missing evidence `UNKNOWN`, mark observed drift `STALE` and preserve contradictory identities as `CONFLICT`. Sample Future state outside owner locks and skip unsafe reentrant sampling.
+- Preserve the order of cancellation requests, synchronous callbacks and call outcomes. Under P417-F01, retain `cancellation_origin` as a P01 gap for a cancelled Future. A repeated `cancel()` can return true, and another caller can win even after the Attempt records its request. A returned result may resolve `cancel_result_outstanding` only.
+- Keep applicability diagnostics read-only. Never convert a candidate, a completed callback or an unentered submission into a formal conclusion, renewed admission, successor authority, responsibility release or exit eligibility.
+
+### P4.18 OD-5 continuation evidence
+
+- Bind each observed effect to its original target and execution scope. Never infer succession from custody, thread identity, a reused request ID or absence of a visible alternative. Keep incomplete continuation coverage `UNKNOWN`.
+- Preserve the original Close stage even when another authorized invocation completes the same physical effect. Pin the exact Session under the Gateway lock, release that lock and sample Session facts without waiting. Keep in-flight, failed or unavailable closure evidence unresolved.
+- Revalidate affected observations. Mark drift `STALE`, preserve `CONFLICT` alongside drift reasons and withdraw unsupported positive blocking findings. Late evidence updates only the matching obligation.
+- Diagnostics must never revive expired grants, take over work, trigger Close, retry, replay, recovery or relay sealing, or authorize release or exit.
 
 ## Third-Party Implementation Independence
 

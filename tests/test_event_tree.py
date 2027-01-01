@@ -80,7 +80,8 @@ def test_runtime_records_tree_from_real_decision_proposal_and_keeps_authority_ch
     tree = record.event_tree_snapshot
     assert tree is not None
     proposal = record.execution.proposal
-    trace = proposal.metadata["decision_trace"]
+    from cognitive_world.cognition.action_expectation_source import proposal_trace
+    trace = proposal_trace(proposal)
     assert tree.owner_id == proposal.agent_id == "agent-a"
     assert tree.source_proposal_id == proposal.proposal_id
     assert tree.simulation_tick is not None

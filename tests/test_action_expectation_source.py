@@ -92,13 +92,14 @@ def test_genuine_npc_source_is_separate_and_bound_to_final_attempt():
     with runtime.write_fence.operation():
         proposal,attempt=_selected(runtime)
         binding,=_kind(store,SOURCE_TYPE)
-        assert type(binding.content) is ActionExpectationSourceBinding
+        from cognitive_world.cognition.action_expectation_source import ActionSelectionSourceBindingV2
+        assert type(binding.content) is ActionSelectionSourceBindingV2
         assert type(binding.content.source_data) is NpcSelectedExpectation
         assert binding.content.source_data.expected_text==proposal.parameters["expected_result"]
         assert binding.content.source_data.candidate_id==proposal.metadata["selected_candidate_id"]
         assert binding.content.source_data.decision_tick==proposal._b3_selection.tick==4
         reference=attempt.metadata[SOURCE_REF_KEY]
-        assert reference=={"version":1,"record_id":binding.id,"content_digest":source_digest(binding.content)}
+        assert reference=={"version":2,"record_id":binding.id,"content_digest":source_digest(binding.content)}
         expected=runtime.event_processor.action_expectations.freeze(attempt,proposal,origin="npc")
     assert expected.expected_text==binding.content.source_data.expected_text
     assert expected.candidate_id==binding.content.source_data.candidate_id
@@ -200,7 +201,8 @@ def test_source_publication_failure_stops_before_attempt_and_freezes_when_uncert
     def fail(*args,**kwargs):raise OSError("source publication injection")
     if stage=="validate":
         def validating(record):
-            if type(record) is ActionExpectationSourceBinding:fail()
+            from cognitive_world.cognition.action_expectation_source import SOURCE_CLASSES
+            if type(record) in SOURCE_CLASSES:fail()
             return validate(record)
         monkeypatch.setattr(module,"validate_structure",validating)
     elif stage=="sign":

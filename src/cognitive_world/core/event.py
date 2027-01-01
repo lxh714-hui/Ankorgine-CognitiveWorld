@@ -20,6 +20,8 @@ class _EventSourceReceipt:
     source: str
     snapshot: tuple[object, ...]
     live_resolution_origin: tuple[object, ...] | None = None
+    live_resolution_success: bool | None = None
+    expected_write: object = None
 
 
 @dataclass
@@ -63,7 +65,8 @@ class Event:
         )
 
     def _issue_source_receipt(
-        self, source: str, *, live_resolution_origin: tuple[object, ...] | None = None
+        self, source: str, *, live_resolution_origin: tuple[object, ...] | None = None,
+        live_resolution_success: bool | None = None,
     ) -> None:
         if source not in {"resolution", "system"}:
             raise ValueError("unsupported Event source")
@@ -75,14 +78,28 @@ class Event:
                    for value in live_resolution_origin)
         ):
             raise ValueError("invalid live Resolution origin")
+        if live_resolution_success is not None and (
+            live_resolution_origin is None or type(live_resolution_success) is not bool
+        ):
+            raise ValueError("live result requires a sealed Resolution origin")
         self._source_receipt = _EventSourceReceipt(
-            _EVENT_SOURCE_SEAL, source, self._source_snapshot(), live_resolution_origin
+            _EVENT_SOURCE_SEAL, source, self._source_snapshot(), live_resolution_origin,
+            live_resolution_success,
         )
 
     def _trusted_live_resolution_origin(self) -> tuple[object, ...] | None:
         if not self.has_trusted_source("resolution"):
             return None
         return self._source_receipt.live_resolution_origin
+
+    def _trusted_live_resolution_success(self) -> bool | None:
+        """Factory-sealed adjudication result, never execution permission.
+
+        Historical decoding does not recreate a live origin or result.
+        """
+        if self._trusted_live_resolution_origin() is None:
+            return None
+        return self._source_receipt.live_resolution_success
 
     def has_trusted_source(self, source: str | None = None) -> bool:
         receipt = self._source_receipt

@@ -108,6 +108,12 @@ class AgentDecision:
             self, "evaluation_policy", DEFAULT_ACTION_EVALUATION_POLICY
         )
         review_policy = getattr(self, "review_policy", DEFAULT_DECISION_REVIEW_POLICY)
+        from cognitive_world.cognition.action_expectation import capture_selection_time
+        selection_tick = capture_selection_time()
+        if selection_tick is not None:
+            from cognitive_world.decision.selection_context import policy_descriptor
+            policy_descriptor(evaluation_policy)
+            policy_descriptor(review_policy)
 
         situation = situation_policy.assess(context)
         if situation.owner_id != context.cognition_state.agent_id:
@@ -178,6 +184,7 @@ class AgentDecision:
 
         epsilon = getattr(self, "reference_epsilon", None)
         reference = None
+        evidence_snapshots = ()
         if epsilon is not None:
             if type(epsilon) not in (int, float) or not math.isfinite(epsilon) or epsilon < 0:
                 raise ValueError("reference epsilon must be finite and non-negative")
@@ -189,6 +196,7 @@ class AgentDecision:
                 reference = evaluation_policy.evaluate_reference(situation, candidates)
             elif type(evaluation_policy) is EvidenceAwareEvaluationPolicy:
                 evaluations, reference, _snapshots = evaluation_policy.evaluate_with_reference(situation, candidates)
+                evidence_snapshots = _snapshots
             else:
                 raise PermissionError("reference policy requires a compatible evaluator")
             if (not isinstance(reference, tuple) or len(reference) != len(candidates)
@@ -200,23 +208,41 @@ class AgentDecision:
             if review_policy.should_review(reference_situation, reference):
                 reference = review_policy.reassess(reference_situation, candidates, reference)
         else:
-            evaluations = evaluation_policy.evaluate(situation, candidates)
+            from cognitive_world.decision.evidence_review import EvidenceAwareEvaluationPolicy
+            if selection_tick is not None and type(evaluation_policy) is EvidenceAwareEvaluationPolicy:
+                evaluations, evidence_snapshots = evaluation_policy.evaluate_with_audit(situation, candidates)
+            else:
+                evaluations = evaluation_policy.evaluate(situation, candidates)
         if not isinstance(evaluations, tuple) or len(evaluations) != len(candidates):
             raise ValueError("evaluation policy returned an incomplete evaluation batch")
+        if selection_tick is not None:
+            from cognitive_world.decision.diagnostics import CandidateDiagnostic, number
+            if epsilon is not None:
+                number(epsilon)
+            for batch in (evaluations, reference or ()):
+                for item in batch:
+                    CandidateDiagnostic(item.candidate_id, '0'*64, item.score, item.factors, item.uncertainty)
         if review_policy.should_review(situation, evaluations):
             evaluations = review_policy.reassess(situation, candidates, evaluations)
+        if selection_tick is not None and (type(evaluations) is not tuple
+                or len(evaluations) != len(candidates)
+                or len({e.candidate_id for e in evaluations}) != len(evaluations)):
+            raise ValueError('reviewed evaluations contain duplicate or extra candidate rows')
         from cognitive_world.decision.contextual_belief import adjust_evaluations
         evaluations = adjust_evaluations(situation, candidates, evaluations)
         feedback = getattr(self, "behavior_feedback", None)
+        feedback_audit = [] if selection_tick is not None else None
         if feedback is not None:
             evaluations = feedback.adjust(
                 situation, candidates, evaluations, tick=self.simulation_tick,
+                **({'_audit': feedback_audit} if feedback_audit is not None else {}),
             )
         if reference is not None:
             reference = adjust_evaluations(reference_situation, candidates, reference)
             if feedback is not None:
                 reference = feedback.adjust(
                     reference_situation, candidates, reference, tick=self.simulation_tick,
+                    **({'_audit': feedback_audit} if feedback_audit is not None else {}),
                 )
         if not evaluations or any(
             isinstance(item.score, bool)
@@ -226,6 +252,9 @@ class AgentDecision:
         ):
             raise ValueError("candidate evaluation contains no usable scores")
         evaluation_by_id = {item.candidate_id: item for item in evaluations}
+        if selection_tick is not None and (len(evaluations) != len(candidates)
+                or len(evaluation_by_id) != len(evaluations)):
+            raise ValueError('reviewed evaluations contain duplicate or extra candidate rows')
         if set(evaluation_by_id) != candidate_ids:
             raise ValueError("candidate evaluations do not correspond to this candidate batch")
         eligible = candidates
@@ -246,7 +275,8 @@ class AgentDecision:
             key=lambda candidate: (-float(evaluation_by_id[candidate.candidate_id].score), candidate.candidate_id),
         )
         from cognitive_world.cognition.action_expectation import capture_selection_time, bind_selection
-        selection_tick = capture_selection_time()
+        if selection_tick is not None:
+            selection_tick = capture_selection_time()
         decision_trace = tuple(
             {
                 "candidate_id": candidate.candidate_id,
@@ -276,8 +306,34 @@ class AgentDecision:
                 ),
             )
         )
+        # V1 binds owner explicitly in B3; do not spend the Proposal identity
+        # budget a second time on an embedded owner string.
+        proposal_id = (f"action-proposal:{uuid4().hex}" if selection_tick is not None else
+                       f"action-proposal:{situation.owner_id}:{uuid4().hex}")
+        selection_context = None
+        if selection_tick is not None:
+            from cognitive_world.decision.selection_context import build_context
+            feedback_snapshot = None if feedback is None else {
+                'half_life_ticks': feedback.half_life_ticks,
+                'frustration_half_life_ticks': feedback.frustration_half_life_ticks,
+                'maximum_penalty': feedback.maximum_penalty,
+                'history': tuple(item for item in feedback.history if item.owner_id == situation.owner_id),
+                'tick': self.simulation_tick, 'evaluation_audit': feedback_audit}
+            if feedback_snapshot is not None:
+                from cognitive_world.decision.consumed_failure import verify_consumed_failure
+                feedback_snapshot['consumption_proofs'] = tuple(verify_consumed_failure(item,
+                    history=selection_tick.issuer.history,
+                    memory_store=selection_tick.issuer.store_for(situation.owner_id),
+                    trust=selection_tick.issuer.trust, tick=selection_tick.tick)
+                    for item in feedback_snapshot['history'] if item.consumption is not None)
+            selection_context = build_context(proposal_id, situation.owner_id, selected, candidates,
+                evaluations, evaluator=evaluation_policy, review=review_policy, situation=situation,
+                reference=reference, epsilon=epsilon, evidence=evidence_snapshots, feedback=feedback_snapshot,
+                runtime={'timeline_id': selection_tick.timeline_id,
+                    'generation': selection_tick.permit.restore_generation,
+                    'session_id': selection_tick.permit.session_id, 'tick': selection_tick.tick})
         proposal = ActionProposal(
-            proposal_id=f"action-proposal:{situation.owner_id}:{uuid4().hex}",
+            proposal_id=proposal_id,
             agent_id=situation.owner_id,
             # ActionProposal.action_type has always been an open string; use
             # the candidate's own intent rather than imposing an action enum.
@@ -306,8 +362,13 @@ class AgentDecision:
                 "status": "attempt_proposed",
                 # Bounded numeric/rule diagnostics for engineering reports;
                 # this is not passed through the Presentation contract.
-                "decision_trace": decision_trace,
+                **({"decision_trace": decision_trace} if selection_context is None else
+                   {'decision_schema_version': 1, 'selection_context_digest':
+                    selection_context.diagnostics.selection_context_digest,
+                    'diagnostic_digest': selection_context.diagnostics.sha256_hex}),
                 "selected_candidate_id": selected.candidate_id,
             },
         )
+        if selection_context is not None:
+            proposal._selection_context = selection_context
         return bind_selection(proposal, selection_tick, selected=selected)

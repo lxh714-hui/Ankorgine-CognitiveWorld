@@ -9,7 +9,7 @@ import os
 import re
 from typing import Protocol
 
-from cognitive_world.dialogue.ollama import _post_loopback_json, _safe_loopback_url
+from cognitive_world.dialogue.ollama import _LocalProviderCall, _post_loopback_json, _safe_loopback_url
 from .input_diagnostics import emit as emit_input_diagnostic
 
 MAX_PLAYER_INPUT_CHARS = 4_000
@@ -192,8 +192,15 @@ class OllamaPlayerInputUnderstandingProvider:
             model, float(timeout),
         )
 
+    def _post(self, body, call):
+        options = {"timeout_seconds": float(self.timeout_seconds), "maximum_bytes": 8_000}
+        if call is not None:
+            options["_call"] = call
+        return _post_loopback_json(self.base_url, body, **options)
+
     def understand(
         self, request: PlayerInputRequest, *, authorized_targets: tuple[str, ...],
+        _call: _LocalProviderCall | None = None,
     ) -> PlayerInputAssessment:
         if not isinstance(request, PlayerInputRequest):
             raise TypeError("PlayerInputRequest required")
@@ -225,9 +232,7 @@ class OllamaPlayerInputUnderstandingProvider:
             "max_tokens": 384,
             "response_format": {"type": "json_object"},
         }, ensure_ascii=False).encode("utf-8")
-        payload = _post_loopback_json(
-            self.base_url, body, timeout_seconds=float(self.timeout_seconds), maximum_bytes=8_000,
-        )
+        payload = self._post(body, _call)
         try:
             raw = json.loads(payload.decode("utf-8"))["choices"][0]["message"]["content"]
             value = json.loads(raw)
@@ -266,6 +271,7 @@ class OllamaPlayerInputUnderstandingProvider:
         self, request: PlayerInputRequest, *,
         candidates: tuple[AuthorizedTargetCandidate, ...],
         clarification_context: tuple[PlayerInputRequest, PlayerInputAssessment] | None = None,
+        _call: _LocalProviderCall | None = None,
     ) -> PlayerInputAssessment:
         """Expose descriptions and opaque handles, never canonical object IDs."""
         if not isinstance(request, PlayerInputRequest):
@@ -365,9 +371,7 @@ class OllamaPlayerInputUnderstandingProvider:
             diagnose("request_construction", "serialization_failed")
             raise
         try:
-            payload = _post_loopback_json(
-                self.base_url, body, timeout_seconds=float(self.timeout_seconds), maximum_bytes=8_000,
-            )
+            payload = self._post(body, _call)
         except Exception as exc:
             status = None
             if isinstance(exc, TimeoutError):
@@ -466,7 +470,24 @@ class OllamaPlayerInputUnderstandingProvider:
         self, request: PlayerInputRequest, *, original: PlayerInputRequest,
         prior: PlayerInputAssessment,
         candidates: tuple[AuthorizedTargetCandidate, ...],
+        _call: _LocalProviderCall | None = None,
     ) -> PlayerInputAssessment:
-        return self.understand_candidates(
-            request, candidates=candidates, clarification_context=(original, prior),
-        )
+        interpret = self.understand_candidates
+        options = _local_call_options(interpret, _call)
+        return interpret(request, candidates=candidates, clarification_context=(original, prior), **options)
+
+
+# Only the built-in implementations accept the private transport association.
+# An override or a replacement callable keeps the original Provider signature.
+_OBSERVED_METHODS = (
+    OllamaPlayerInputUnderstandingProvider.understand,
+    OllamaPlayerInputUnderstandingProvider.understand_candidates,
+    OllamaPlayerInputUnderstandingProvider.resolve_clarification,
+)
+
+
+def _local_call_options(method, call):
+    implementation = getattr(method, "__func__", None)
+    if call is not None and any(implementation is original for original in _OBSERVED_METHODS):
+        return {"_call": call}
+    return {}

@@ -166,6 +166,8 @@ class AgentActionLoop:
         """Submit an already selected Agent proposal through the same guarded path."""
         if not isinstance(proposal, ActionProposal):
             raise TypeError("an AgentDecision-issued ActionProposal is required")
+        from cognitive_world.cognition.action_expectation_source import require_current_selection
+        require_current_selection(proposal, issuer=self.action_resolution_flow.action_expectations)
         if self.write_fence is not None:
             self.write_fence.require_candidate_origin(proposal.runtime_write_permit)
         with provider_call_scope(1):

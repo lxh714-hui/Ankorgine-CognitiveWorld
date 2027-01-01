@@ -252,7 +252,8 @@ class AutonomousWorldRunner:
         proposal = execution.proposal
         metadata = proposal.metadata
         parameters = proposal.parameters
-        trace = metadata.get("decision_trace", ())
+        from cognitive_world.cognition.action_expectation_source import proposal_trace
+        trace = proposal_trace(proposal)
         candidates = tuple(
             CandidateRunSummary(
                 candidate_id=item["candidate_id"],

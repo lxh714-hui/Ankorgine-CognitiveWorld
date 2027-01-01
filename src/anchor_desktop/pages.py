@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
+from weakref import ref
+
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QPushButton, QScrollArea,
@@ -7,7 +10,9 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit
                                QDialog, QDialogButtonBox, QGridLayout)
 
 from .widgets import ArchivePanel, TypewriterOpening, HistoryTailFollower, configure_narrative_text
-from .product_gateway import emit_input_diagnostic, ModelNotReady
+from .product_gateway import (
+    DesktopProductGateway, ModelNotReady, _DeliveryItem, _DeliveryRead, emit_input_diagnostic,
+)
 
 
 def label(text: str, object_name: str | None = None) -> QLabel:
@@ -442,9 +447,240 @@ class SaveListPage(Page):
             self.restore_button.setEnabled(True)
 
 
+@dataclass(frozen=True)
+class PageReceipt:
+    read: _DeliveryRead
+    item: _DeliveryItem
+    state: str = "NOT_ENTERED"
+    component: object | None = None
+    received: bool = False
+    content_ready: bool = False
+    mounted: bool = False
+    selected: bool = False
+    failure: tuple | None = None
+    presentation: str = "UNKNOWN"
+    user_confirmation: str = "UNKNOWN"
+
+
+@dataclass(frozen=True)
+class _LateWrite:
+    sequence: int
+    read_identity: object
+    item: _DeliveryItem
+    component: object | None
+    outcome: str
+    failure: tuple | None
+
+
+@dataclass(frozen=True)
+class PageDeliveryEvidence:
+    page: object
+    window: object | None
+    stack: object | None
+    route: object
+    events: tuple
+    reads: tuple[_DeliveryRead, ...]
+    items: tuple[PageReceipt, ...]
+    recording_failures: tuple
+    late_writes: tuple[_LateWrite, ...]
+
+
+class _PageDelivery:
+    """One construction attempt. Its history outlives its weak UI references."""
+
+    def __init__(self, gateway, route, window=None, stack=None):
+        self.identity = object()
+        self.window = window
+        self.stack = object() if stack is not None else None
+        self.route = object()
+        self._route = ref(route)
+        self._stack = ref(stack) if stack is not None else None
+        self._page = None
+        self._binding = gateway._delivery_binding() if isinstance(gateway, DesktopProductGateway) else None
+        self._events = []
+        self._reads = []
+        self._items = []
+        self._components = {}
+        self._recording_failures = []
+        self._late_writes = []
+        self._constructed = False
+        self._mounted = False
+        self._selected = False
+        self._removed = False
+        self._destroyed = False
+
+    def attach(self, page):
+        self._page = ref(page)
+        page.destroyed.connect(self._on_destroyed)
+
+    def snapshot(self):
+        return PageDeliveryEvidence(
+            self.identity, self.window, self.stack, self.route, tuple(self._events),
+            tuple(self._reads), tuple(self._items), tuple(self._recording_failures),
+            tuple(self._late_writes),
+        )
+
+    def event(self, name, error=None):
+        failure = (error, error.__traceback__) if error is not None else None
+        self._events.append((name, failure))
+
+    def _publish(self, index, receipt):
+        self._items[index] = receipt
+
+    def update(self, index, **facts):
+        if index is None:
+            return
+        prior = self._items[index]
+        if prior.state in {"DELIVERED_TO_PAGE", "SKIPPED_STARTUP", "FAILED", "INTERRUPTED"}:
+            return
+        if prior.state in {"UNKNOWN", "CONFLICT", "STALE"}:
+            facts["state"] = prior.state
+        observed = replace(prior, **facts)
+        try:
+            self._publish(index, observed)
+        except Exception as error:
+            self._recording_failures.append((index, error, error.__traceback__))
+            # The write was already observed even if publishing its receipt failed.
+            self._items[index] = replace(observed, state="UNKNOWN")
+
+    def receive(self, read):
+        self._reads.append(read)
+        start = len(self._items)
+        for item in read.items:
+            if read.page is not self.identity or item.coverage == "CONFLICT":
+                state = "CONFLICT"
+            elif read.outcome != "CONSUMED":
+                state = "UNKNOWN"
+            elif item.coverage != "BOUND":
+                state = item.coverage
+            elif read.binding != self._binding:
+                state = "CONFLICT"
+            else:
+                state = "NOT_ENTERED"
+            self._items.append(PageReceipt(read, item, state=state))
+        return range(start, len(self._items))
+
+    def component(self, index, widget, text):
+        if index is None:
+            return
+        self._components[index] = (ref(widget), text)
+        self.update(index, component=object(), state="COMPONENT_CREATED")
+
+    def content_written(self, index, widget, text, error=None):
+        if index is None:
+            return
+        if self._removed or self._destroyed:
+            self._record_late_write(index, widget, error)
+            return
+        if error is not None:
+            self.fail(index, error)
+            return
+        try:
+            page = self._page()
+            component, expected = self._components[index]
+            label = widget.text_label if isinstance(widget, TypewriterOpening) else widget
+            if (page is None or component() is not widget or page.action_effect_history.indexOf(widget) < 0
+                    or expected != text or label.text() != expected):
+                self.update(index, state="CONFLICT")
+                return
+            self.update(index, state="CONTENT_READY", content_ready=True)
+            self.confirm(index)
+        except Exception as error:
+            self._recording_failures.append((index, error, error.__traceback__))
+            self.update(index, state="UNKNOWN")
+
+    def _record_late_write(self, index, widget, error):
+        receipt = self._items[index]
+        component = self._components.get(index)
+        original = component[0]() if component is not None else None
+        failure = (error, error.__traceback__) if error is not None else None
+        if original is None:
+            outcome = "UNKNOWN"
+        elif original is not widget:
+            outcome = "CONFLICT"
+        else:
+            outcome = "FAILED" if failure else "RETURNED"
+        if any(event.item is receipt.item and event.component is receipt.component
+               and event.outcome == outcome and event.failure == failure
+               for event in self._late_writes):
+            return
+        self.event("LATE_WRITE", error)
+        self._late_writes.append(_LateWrite(
+            len(self._events) - 1, receipt.read.identity, receipt.item, receipt.component,
+            outcome, failure,
+        ))
+
+    def fail(self, index, error):
+        self.update(index, state="FAILED", failure=(error, error.__traceback__))
+
+    def confirm(self, index):
+        item = self._items[index]
+        if (item.state != "CONTENT_READY" or not self._constructed or not self._mounted
+                or not self._selected or self._removed or self._destroyed):
+            return
+        try:
+            page = self._page()
+            stack = self._stack()
+            component, expected = self._components[index]
+            widget = component()
+            if (page is None or stack is None or widget is None
+                    or page.action_effect_history.indexOf(widget) < 0):
+                self.update(index, state="UNKNOWN")
+                return
+            if page.route is not self._route() or page._delivery is not self:
+                self.update(index, state="CONFLICT")
+                return
+            label = widget.text_label if isinstance(widget, TypewriterOpening) else widget
+            if label.text() != expected:
+                self.update(index, state="CONFLICT")
+                return
+            if stack.indexOf(page) >= 0 and stack.currentWidget() is page:
+                self.update(index, state="DELIVERED_TO_PAGE", mounted=True, selected=True)
+        except Exception as error:
+            self._recording_failures.append((index, error, error.__traceback__))
+            self.update(index, state="UNKNOWN")
+
+    def constructed(self):
+        self._constructed = True
+        self.event("CONSTRUCTED")
+
+    def mounted(self, page, stack):
+        self._mounted = self._page() is page and self._stack() is stack and stack.indexOf(page) >= 0
+        self.event("MOUNTED" if self._mounted else "MOUNT_UNKNOWN")
+
+    def selected(self, page, stack):
+        self._selected = (self._mounted and self._page() is page and self._stack() is stack
+                          and stack.indexOf(page) >= 0 and stack.currentWidget() is page)
+        self.event("SELECTED" if self._selected else "SELECTION_UNKNOWN")
+        if self._selected:
+            for index in range(len(self._items)):
+                self.confirm(index)
+
+    def deselected(self):
+        if self._selected:
+            self._selected = False
+            self.event("DESELECTED")
+
+    def removed(self):
+        self._removed = True
+        self.deselected()
+        self.event("REMOVED")
+
+    def _on_destroyed(self, *_):
+        self._destroyed = True
+        self._components.clear()
+        self.deselected()
+        self.event("DESTROYED")
+        for index, item in enumerate(self._items):
+            if item.state in {"RECEIVED", "QUEUED", "COMPONENT_CREATED", "CONTENT_READY"}:
+                self.update(index, state="INTERRUPTED")
+
+
 class StagePage(Page):
-    def __init__(self, gateway, route, parent=None):
+    def __init__(self, gateway, route, parent=None, *, _delivery=None):
         super().__init__(gateway, route, parent)
+        self._delivery = _delivery or _PageDelivery(gateway, route)
+        self._delivery.attach(self)
         if callable(getattr(gateway, "leave_world", None)):
             self.back_button.clicked.disconnect()
             self.back_button.clicked.connect(self.leave_world)
@@ -558,11 +794,25 @@ class StagePage(Page):
         self.update_mode()
         self._clarification_id = None
         self.opening = None
-        opening_reader = getattr(gateway, "take_opening", None)
-        text = opening_reader() if callable(opening_reader) else ""
+        opening_index = None
+        if isinstance(gateway, DesktopProductGateway):
+            text, read = gateway._take_opening(self._delivery.identity, self._delivery._binding)
+            indices = self._delivery.receive(read)
+            if text:
+                opening_index = indices.start
+                self._delivery.update(opening_index, state="RECEIVED", received=True)
+        else:
+            opening_reader = getattr(gateway, "take_opening", None)
+            text = opening_reader() if callable(opening_reader) else ""
         if text:
             self._sequence_initial = True
-            self.opening = self._animated_entry(text, "authoredOpeningText", heading="序章")
+            try:
+                self.opening = self._animated_entry(
+                    text, "authoredOpeningText", heading="序章", receipt=opening_index,
+                )
+            except BaseException as error:
+                self._delivery.fail(opening_index, error)
+                raise
             self._initial_current = self.opening
         self._collect_initial = True
         self._append_display()
@@ -580,6 +830,9 @@ class StagePage(Page):
         if callable(getattr(gateway, "model_status", None)):
             self._poll_model()
             self._model_timer.start(100)
+
+    def delivery_evidence(self):
+        return self._delivery.snapshot()
 
     def _poll_model(self):
         status = self.gateway.model_status()
@@ -608,24 +861,36 @@ class StagePage(Page):
         self.go("__reset_worlds__")
 
     def _append_display(self):
-        reader = getattr(self.gateway, "read_display", None)
-        if not callable(reader):
-            return ()
+        if isinstance(self.gateway, DesktopProductGateway):
+            entries, read = self.gateway._consume_display(self._delivery.identity, self._delivery._binding)
+            indices = self._delivery.receive(read)
+        else:
+            reader = getattr(self.gateway, "read_display", None)
+            if not callable(reader):
+                return ()
+            entries = tuple(reader())
+            indices = (None for _ in entries)
         shown = []
-        for entry in reader():
-            # Consume startup delivery only; retain authorized evidence/candidates.
-            # Explicit OBSERVE revalidates and presents the current scene.
+        for index, entry in zip(indices, entries):
+            self._delivery.update(index, state="RECEIVED", received=True)
+            # Startup consumption leaves the authorized facts available for a fresh OBSERVE.
             if self._collect_initial and entry.kind in {"fact", "observation"}:
+                self._delivery.update(index, state="SKIPPED_STARTUP")
                 continue
             if entry.kind not in {"fact", "dialogue", "clarification", "narrative", "observation", "action_feedback"}:
+                self._delivery.update(index, state="UNKNOWN")
                 continue
             if entry.kind == "clarification":
                 self._clarification_id = entry.request_id
-            self._append_history_line(entry.text, {
-                "fact": "actionEffectEntry", "dialogue": "dialogueEntry",
-                "clarification": "clarificationEntry", "narrative": "narrativeEntry",
-                "observation": "actionEffectEntry", "action_feedback": "actionEffectEntry",
-            }[entry.kind], animate=self._collect_initial)
+            try:
+                self._append_history_line(entry.text, {
+                    "fact": "actionEffectEntry", "dialogue": "dialogueEntry",
+                    "clarification": "clarificationEntry", "narrative": "narrativeEntry",
+                    "observation": "actionEffectEntry", "action_feedback": "actionEffectEntry",
+                }[entry.kind], animate=self._collect_initial, receipt=index)
+            except BaseException as error:
+                self._delivery.fail(index, error)
+                raise
             shown.append((entry.kind, getattr(entry, "request_id", None)))
         return tuple(shown)
 
@@ -635,9 +900,13 @@ class StagePage(Page):
             self._history_placeholder.deleteLater()
             self._history_placeholder = None
 
-    def _animated_entry(self, text, name, *, heading=""):
+    def _animated_entry(self, text, name, *, heading="", receipt=None):
         self._remove_placeholder()
         item = TypewriterOpening(text, self, heading=heading, start=False)
+        if receipt is not None:
+            delivery = self._delivery
+            delivery.component(receipt, item, text)
+            item._delivery_write = lambda widget, error: delivery.content_written(receipt, widget, text, error)
         item.text_label.setObjectName(name)
         self.action_effect_history.insertWidget(self.action_effect_history.count() - 1, item)
         item.finished.connect(self._next_initial)
@@ -646,18 +915,30 @@ class StagePage(Page):
         self._tail.request()
         return item
 
+    def _play_initial(self, *, reveal):
+        text, name, animate, receipt = self._initial_queue.pop(0)
+        try:
+            if not animate:
+                self._static_history_line(text, name, receipt=receipt)
+                return False
+            item = self._animated_entry(text, name, receipt=receipt)
+            if reveal:
+                item.finish()
+                return False
+            self._initial_current = item
+            item.start()
+            return True
+        except BaseException as error:
+            self._delivery.fail(receipt, error)
+            raise
+
     def _next_initial(self):
         if self._revealing_initial:
             return
         self._initial_current = None
         while self._initial_queue:
-            text, name, animate = self._initial_queue.pop(0)
-            if animate:
-                item = self._animated_entry(text, name)
-                self._initial_current = item
-                item.start()
+            if self._play_initial(reveal=False):
                 return
-            self._static_history_line(text, name)
         self._sequence_initial = False
 
     def _reveal_initial(self):
@@ -668,31 +949,30 @@ class StagePage(Page):
             if self._initial_current is not None:
                 self._initial_current.finish()
             while self._initial_queue:
-                text, name, animate = self._initial_queue.pop(0)
-                if animate:
-                    self._animated_entry(text, name).finish()
-                else:
-                    self._static_history_line(text, name)
+                self._play_initial(reveal=True)
             self._initial_current = None
             self._sequence_initial = False
         finally:
             self._revealing_initial = False
         self._tail.request()
 
-    def _append_history_line(self, text: str, object_name: str, *, animate=False):
+    def _append_history_line(self, text: str, object_name: str, *, animate=False, receipt=None):
         if self._sequence_initial:
-            self._initial_queue.append((text, object_name, animate))
+            self._initial_queue.append((text, object_name, animate, receipt))
+            self._delivery.update(receipt, state="QUEUED")
         else:
-            self._static_history_line(text, object_name)
+            self._static_history_line(text, object_name, receipt=receipt)
 
-    def _static_history_line(self, text, object_name):
+    def _static_history_line(self, text, object_name, *, receipt=None):
         self._remove_placeholder()
         item = label(text)
+        self._delivery.component(receipt, item, text)
         item.setObjectName(object_name)
         if object_name == "actionEffectEntry":
             configure_narrative_text(item)
         item.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.action_effect_history.insertWidget(self.action_effect_history.count() - 1, item)
+        self._delivery.content_written(receipt, item, text)
         self._tail.request()
 
     def _on_performance(self, event):

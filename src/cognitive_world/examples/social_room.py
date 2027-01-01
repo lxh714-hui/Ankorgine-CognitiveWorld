@@ -203,6 +203,10 @@ class RoomCandidates:
 
 
 class RoomEvaluation:
+    def decision_descriptor(self):
+        return {'schema_id': 'social-room-evaluation', 'schema_version': 1,
+                'configuration': {'preferred_score': 0.9, 'fallback_score': 0.1}}
+
     def evaluate(self, situation, candidates):
         return tuple(CandidateEvaluation(
             c.candidate_id, 0.9 if c.strategy == "npc_communication_v1" or c.goal_id else 0.1,
@@ -210,7 +214,73 @@ class RoomEvaluation:
             for c in candidates)
 
 
+class PrivateExperienceBeliefPolicy(RoomSocialPolicy):
+    """Opt-in content inference, not an objective judgment about the speaker.
+
+    One exact historical comparison is deliberately overgeneralized into a
+    current action preference. No Goal is created and no evidence is changed.
+    """
+
+    def propose_goals(self, experiences):
+        return ()
+
+    def propose_beliefs(self, beliefs, experiences):
+        from cognitive_world.cognition.belief_update import BeliefUpdater
+        if not experiences:
+            return ()
+        identity, experience = experiences[-1]
+        belief = next((b for b in beliefs if b.owner_id == experience.owner_id), None)
+        if belief is None:
+            return ()
+        content = {"claim": "open" if experience.comparison == "supported" else "wait"}
+        if belief.content == content:
+            return ()
+        return (BeliefUpdater().propose_update(belief, {
+            "new_value": content, "source_refs": [identity], "confidence": 0.8,
+            "reason": "Subjective current preference extrapolated from one historical comparison.",
+        }),)
+
+
+class FixedSocialChoices:
+    """Same two installed-action attempts regardless of Belief or experience."""
+
+    def __init__(self, definition):
+        self.definition = definition
+
+    def generate(self, situation):
+        d = self.definition
+        common = dict(owner_id=situation.owner_id, goal_id=None, tools=(),
+                      required_capabilities=(), preconditions=(), steps=(),
+                      expected_result="No outcome is assumed.", uncertainties=(), estimated_risk=0.1,
+                      estimated_cost=0.1, commitment=0.5, source_refs=(), strategy="fixed-social-choice")
+        return (
+            ActionCandidate(candidate_id="choice-open", intent="open", target="object:" + d.door,
+                            method="use key to unlock and open the door", **common),
+            ActionCandidate(candidate_id="choice-wait", intent="wait", target=None, method="wait", **common),
+        )
+
+
+def enable_private_experience_choices(scene, *, reference_epsilon):
+    """Explicit host assembly; use before the recipient consumes testimony."""
+    from cognitive_world.decision.autonomous import (
+        DeterministicActionEvaluationPolicy, BoundedDecisionReviewPolicy,
+    )
+    import math
+    if type(reference_epsilon) not in (int, float) or not math.isfinite(reference_epsilon) or reference_epsilon < 0:
+        raise ValueError("host reference epsilon must be finite and non-negative")
+    scene.social.policy = PrivateExperienceBeliefPolicy(
+        scene.definition, personalities=scene.cognition.personality_store.get_all())
+    scene.runtime.agent_decision = AgentDecision(
+        candidate_policy=FixedSocialChoices(scene.definition),
+        evaluation_policy=DeterministicActionEvaluationPolicy(),
+        review_policy=BoundedDecisionReviewPolicy(), reference_epsilon=reference_epsilon)
+
+
 class NoExtraReview:
+    def decision_descriptor(self):
+        return {'schema_id': 'social-room-no-extra-review', 'schema_version': 1,
+                'configuration': {}}
+
     def should_review(self, situation, evaluations):
         return False
 

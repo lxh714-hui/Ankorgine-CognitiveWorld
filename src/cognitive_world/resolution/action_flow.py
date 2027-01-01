@@ -79,6 +79,9 @@ class ActionResolutionFlow:
         """Return the controlled result and an Event only when it is confirmed."""
         if not isinstance(attempt, Attempt):
             raise TypeError("attempt must be an Attempt")
+        if action_proposal is not None and self.expectation_origin == 'npc':
+            from cognitive_world.cognition.action_expectation_source import require_current_selection
+            require_current_selection(action_proposal, issuer=self.action_expectations)
         params = attempt.parameters
         raw_steps = params.get("steps", ())
         steps = tuple(
@@ -126,6 +129,10 @@ class ActionResolutionFlow:
                 return resolution_result, None
             raise ValueError("ResolutionEngine did not issue a valid confirmation for this Attempt")
         options = {} if expectation is None else {"action_expectation_id": expectation.record_id}
+        if (self.event_factory.action_expectations is not None
+                and self.event_factory.action_expectations is not self.action_expectations):
+            raise PermissionError('EventFactory belongs to another action issuer')
+        self.event_factory.action_expectations = self.action_expectations
         event = self.event_factory.create_from_resolution(
             resolution_result, action_proposal_id=action_proposal_id, **options
         )

@@ -34,6 +34,10 @@ def setup(*, targets=("bag",), provider=None, goal=True):
     turn = AgentTurn(cognitive_runtime=core, write_fence=p.write_fence)
     service = AutonomousInspectionService(p, core, InspectionCandidatePolicy(provider))
     loop = AgentActionLoop(agent_turn=turn, write_fence=p.write_fence, inspection_service=service)
+    from types import SimpleNamespace
+    from _selection_support import bind_selection_host
+    bind_selection_host(SimpleNamespace(agent_registry=p.agent_registry,
+        event_history=p.event_history, clock=p.simulation_clock), p, loop, lambda agent: ctx)
     return w, p, authority, relationship, cognition, memory, ctx, core, turn, service, loop
 
 
@@ -76,7 +80,10 @@ def test_real_turn_observes_selects_authorizes_delivers_then_next_turn_consumes(
         assert core.has_consumed_observation("a", result, source_event_id=result.source_event_id)
         assert any(percept.source_observation_id == result.observation_id for percept in decision.percepts)
     assert (w.entities, w.locations, w.relationships) == before
-    assert not memory.get_all_memories() and not cognition.beliefs
+    from cognitive_world.cognition.action_expectation_source import SOURCE_TYPE
+    assert memory.get_all_memories() and all(m.type == SOURCE_TYPE for m in memory.get_all_memories())
+    assert not any(memory.is_semantically_retrievable(m) for m in memory.get_all_memories())
+    assert not cognition.beliefs
     assert len(p.event_history.get_events()) == 2
 
 
@@ -222,7 +229,8 @@ def test_multiple_targets_are_ranked_and_not_chosen_by_first_id():
         result = run(p, loop, ctx)
         assert result.inspection_result.status == "authorized"
         assert result.proposal.target_refs == ["object:extra"]
-        assert result.proposal.metadata["decision_trace"][0]["candidate_id"] != "inspect:0"
+        from cognitive_world.cognition.action_expectation_source import proposal_trace
+        assert proposal_trace(result.proposal)[0]["candidate_id"] != "inspect:0"
 
 
 @pytest.mark.parametrize("defect", ["duplicate_id", "unknown_strategy", "changed_source", "changed_owner"])

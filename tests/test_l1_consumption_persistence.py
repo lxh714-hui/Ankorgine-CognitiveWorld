@@ -532,19 +532,9 @@ verify_proof(proof, history=child.context.event_history, trust=trust,
 child.context.agent_scheduler.schedule_agent("npc-b", child.context.clock.current_time + 1)
 child.step()
 assert child.write_fence.frozen is False
-from cognitive_world.dialogue.runtime import DialogueInputHandler
-from cognitive_world.event.factory import SystemEventFactory
-child.event_processor.register_handler("dialogue_input", DialogueInputHandler())
+from test_l1_consumption_crash_branch import _deliver
 tick = child.context.clock.current_time
-local_speech = SystemEventFactory().create(
-    event_id="child-directed-utterance", event_type="dialogue_input",
-    timestamp=str(tick), simulation_tick=tick,
-    participants=["npc-a", "npc-b"], cause="test-host-delivery",
-    changes=[{"utterance": "New child-line utterance"}],
-    metadata={"sender_id": "npc-a", "recipient_id": "npc-b", "location_id": "room"},
-)
-with child.write_fence.operation():
-    child.event_processor.dispatch_with_evidence(local_speech)
+local_speech = _deliver(child,"New child-line utterance")
 child.context.agent_scheduler.schedule_agent("npc-b", tick + 1)
 child.step()
 local_proofs = tuple(item.content for item in child.cognition_context_provider(

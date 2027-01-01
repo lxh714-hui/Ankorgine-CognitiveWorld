@@ -59,15 +59,41 @@ class ActionExpectationSourceBinding(SystemOnlyMemoryContent):
         return canonical(value)
 
 
+@dataclass(frozen=True)
+class ActionSelectionSourceBindingV2(ActionExpectationSourceBinding):
+    selection_context_json: str
+
+    def body(self):
+        from cognitive_world.decision.diagnostics import canonical as jcs
+        value = asdict(self)
+        value.pop('signature_hex')
+        return jcs(value)
+
+
+SOURCE_CLASSES = (ActionExpectationSourceBinding, ActionSelectionSourceBindingV2)
+
+
 def source_digest(binding):
     return sha256(binding.body()).hexdigest()
 
 
 def validate_source_structure(binding):
-    if (type(binding) is not ActionExpectationSourceBinding
-            or type(binding.version) is not int or binding.version!=1
+    if (type(binding) not in SOURCE_CLASSES
+            or type(binding.version) is not int or binding.version != (2 if type(binding) is ActionSelectionSourceBindingV2 else 1)
             or binding.policy!=SOURCE_POLICY):
         raise PermissionError("unsupported expectation source schema/policy")
+    if type(binding) is ActionSelectionSourceBindingV2:
+        from cognitive_world.decision.selection_context import SelectionContext
+        try:
+            context = SelectionContext(binding.selection_context_json.encode('utf-8'))
+            inputs = context.projection['inputs']
+            if (inputs['owner_id'] != binding.owner_id or inputs['proposal_id'] != binding.proposal_id
+                    or inputs['selected_candidate_id'] != binding.source_data.candidate_id
+                    or inputs['runtime']['timeline_id'] != binding.timeline_id
+                    or inputs['runtime']['tick'] != binding.issued_tick):
+                raise ValueError('B3 selection context identity mismatch')
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise PermissionError('source binding mismatch: invalid B3 selection context') from exc
     if (any(not isinstance(s,str) or not s for s in
             (binding.record_id,binding.owner_id,binding.timeline_id,binding.proposal_id))
             or binding.record_id!=source_id(binding.timeline_id,binding.owner_id,binding.proposal_id)
@@ -109,7 +135,7 @@ def attempt_source_reference(snapshot):
     if reference is None:
         raise AmbiguousActionExpectationSource("legacy B3 Attempt has no independently verifiable source")
     if (type(reference) is not dict or set(reference)!={"version","record_id","content_digest"}
-            or type(reference["version"]) is not int or reference["version"]!=1
+            or type(reference["version"]) is not int or reference["version"] not in (1, 2)
             or not isinstance(reference["record_id"],str) or not reference["record_id"]
             or not isinstance(reference["content_digest"],str)
             or re.fullmatch(r"[0-9a-f]{64}",reference["content_digest"]) is None):
@@ -131,9 +157,34 @@ def validate_attempt_source(snapshot,binding):
     validate_source_structure(binding)
     reference=attempt_source_reference(snapshot)
     proposal,refs=_proposal_from_attempt(snapshot)
+    if type(binding) is ActionSelectionSourceBindingV2:
+        from cognitive_world.decision.diagnostics import canonical as jcs
+        from cognitive_world.decision.selection_context import SelectionContext, candidate_from_record
+        context = SelectionContext(binding.selection_context_json.encode('utf-8'))
+        diagnostic = context.diagnostics
+        metadata = proposal['metadata']
+        if (type(metadata.get('decision_schema_version')) is not int or metadata['decision_schema_version'] != 1
+                or metadata.get('diagnostic_digest') != diagnostic.sha256_hex
+                or metadata.get('selection_context_digest') != diagnostic.selection_context_digest):
+            raise PermissionError('v1 source/diagnostic metadata mismatch')
+        selected = next(candidate_from_record(c) for c in context.projection['inputs']['candidates']
+            if c['candidate_id'] == diagnostic.selected_candidate_id)
+        expected_parameters = {k: getattr(selected, k) for k in ('goal_id','intent','method','tools',
+            'required_capabilities','preconditions','steps','expected_result','uncertainties',
+            'estimated_risk','estimated_cost','commitment','domain_payload')}
+        # Attempt JSON arrays are compared canonically to the original tuple values.
+        if (jcs(proposal['parameters']) != jcs(expected_parameters)
+                or proposal['action_type'] != selected.intent
+                or list(proposal['target_refs']) != ([] if selected.target is None else [selected.target])
+                or tuple(refs) != selected.source_refs):
+            raise PermissionError('conflicting v1 selected payload/source binding mismatch')
+        proposal_digest = sha256(jcs(proposal)).hexdigest()
+    else:
+        proposal_digest = sha256(canonical(proposal)).hexdigest()
     if (reference["record_id"]!=binding.record_id or reference["content_digest"]!=source_digest(binding)
+            or reference['version'] != binding.version
             or snapshot[1]!=binding.owner_id or snapshot[2]!=binding.proposal_id
-            or sha256(canonical(proposal)).hexdigest()!=binding.proposal_digest
+            or proposal_digest!=binding.proposal_digest
             or refs!=binding.source_refs):
         raise PermissionError("conflicting Attempt/proposal/source binding mismatch")
     if binding.source_kind=="npc_selected":
@@ -166,7 +217,7 @@ def verify_source_records(memories,trust,*,checkpoint_tick=None):
     for memory in memories:
         if memory.type!=SOURCE_TYPE:continue
         binding=memory.content
-        if (type(binding) is not ActionExpectationSourceBinding or memory.id!=binding.record_id
+        if (type(binding) not in SOURCE_CLASSES or memory.id!=binding.record_id
                 or memory.owner_id!=binding.owner_id or memory.source_event!=""):
             raise PermissionError("malformed source Memory envelope")
         verify_source(binding,trust)
@@ -200,6 +251,8 @@ def _trusted_receipt(proposal):
 
 def reference_for_proposal(proposal):
     receipt=_trusted_receipt(proposal)
+    if receipt is None and 'decision_schema_version' in proposal.metadata:
+        raise PermissionError('v1 proposal has no authoritative B3 binding')
     return None if receipt is None else receipt.issuer.reference_for(proposal,receipt)
 
 
@@ -208,7 +261,76 @@ def source_reference_scope(proposal):
     """Hold the same fence until the new immutable Attempt is fully frozen."""
     receipt=_trusted_receipt(proposal)
     if receipt is None:
+        if 'decision_schema_version' in proposal.metadata:
+            raise PermissionError('v1 proposal has no authoritative B3 binding')
         yield None
         return
     with receipt.issuer.fence.commit_scope():
         yield receipt.issuer.reference_for(proposal,receipt)
+
+
+def require_current_selection(proposal, *, issuer):
+    """Verify current NPC selection at an effect-producing consumer boundary.
+
+    Historical source verification and Legacy trace reading do not satisfy this
+    contract. The consumer supplies its canonical issuer, never a caller claim.
+    """
+    from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
+    if type(issuer) is not ActionExpectationIssuer:
+        raise PermissionError('current NPC execution requires the Runtime B3 issuer')
+    receipt = _trusted_receipt(proposal)
+    if (receipt is None or receipt.issuer is not issuer
+            or type(receipt.binding) is not ActionSelectionSourceBindingV2
+            or type(proposal.metadata.get('decision_schema_version')) is not int
+            or proposal.metadata['decision_schema_version'] != 1):
+        raise PermissionError('current NPC execution requires a bound v1 selection')
+    if issuer._source_permits.get(receipt.binding.record_id) is not receipt.permit:
+        raise PermissionError('historical selection has no current source authorization')
+    issuer.reference_for(proposal, receipt)
+    return receipt.binding
+
+
+def proposal_trace(proposal, *, require_current=False):
+    """Compatibility projection, backed by verified B3 for new records only.
+
+    Returned dictionaries are detached views, never execution capabilities.
+    """
+    if require_current:
+        receipt = _trusted_receipt(proposal)
+        require_current_selection(proposal, issuer=None if receipt is None else receipt.issuer)
+    if 'decision_schema_version' not in proposal.metadata:
+        return proposal.metadata.get('decision_trace', ())
+    if type(proposal.metadata['decision_schema_version']) is not int or proposal.metadata['decision_schema_version'] != 1:
+        raise PermissionError('unsupported decision schema')
+    receipt = _trusted_receipt(proposal)
+    if receipt is None:
+        raise PermissionError('missing authoritative selection binding')
+    if not require_current:
+        # Historical explanation is not a fresh operation authorization.
+        from cognitive_world.resolution.causal import ActionInterpreter
+        verify_source(receipt.binding, receipt.issuer.trust)
+        if (receipt.binding.proposal_id != proposal.proposal_id
+                or receipt.binding.owner_id != proposal.agent_id
+                or receipt.binding.proposal_digest != ActionInterpreter().proposal_fingerprint(proposal)):
+            raise PermissionError('diagnostic proposal substitution')
+    from cognitive_world.decision.selection_context import SelectionContext
+    from cognitive_world.decision.autonomous import CandidateExtension
+    context = SelectionContext(receipt.binding.selection_context_json.encode('utf-8'))
+    value = context.projection
+    rows = []
+    diagnostics = {row['candidate_id']: row for row in value['diagnostics']['candidates']}
+    for candidate in value['inputs']['candidates']:
+        payload = candidate['domain_payload']
+        if payload is not None:
+            payload = CandidateExtension(payload['schema_id'], payload['schema_version'],
+                bytes.fromhex(payload['payload']['value']), payload['sha256_hex'])
+        row = {**candidate, **diagnostics[candidate['candidate_id']],
+            'candidate_source': candidate['strategy'], 'domain_payload': payload,
+            'source_refs': tuple(candidate['source_refs']),
+            'required_capabilities': tuple(candidate['required_capabilities']),
+            'factors': tuple(tuple(p) for p in diagnostics[candidate['candidate_id']]['factors']),
+            'uncertainty': tuple(diagnostics[candidate['candidate_id']]['uncertainty']),
+            'scheduler_finding_ids': tuple(f['finding_id'] for f in value['inputs']['situation']['scheduler_findings']
+                if candidate['candidate_id'] in f['candidate_ids'])}
+        rows.append(row)
+    return tuple(sorted(rows, key=lambda r: (-r['score'], r['candidate_id'])))

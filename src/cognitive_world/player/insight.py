@@ -328,7 +328,8 @@ class PlayerInsightService:
             tree = turn.event_tree_snapshot
             execution = turn.execution
             proposal = None if execution is None else execution.proposal
-            trace = () if proposal is None else proposal.metadata.get("decision_trace", ())
+            from cognitive_world.cognition.action_expectation_source import proposal_trace
+            trace = () if proposal is None else proposal_trace(proposal)
             checked_candidates = {
                 item["candidate_id"]: item for item in trace
                 if isinstance(item, dict) and isinstance(item.get("candidate_id"), str)

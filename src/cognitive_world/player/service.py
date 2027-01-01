@@ -48,9 +48,10 @@ from .narrative_fallback import (
     NoResultReason,
     NoResultState,
 )
+from cognitive_world.dialogue.ollama import _LocalProviderCall
 from .input_understanding import (
     AuthorizedTargetCandidate, InputUnderstandingStatus, OllamaPlayerInputUnderstandingProvider,
-    PlayerInputAssessment, PlayerInputRequest, PlayerInputUnderstandingProvider,
+    PlayerInputAssessment, PlayerInputRequest, PlayerInputUnderstandingProvider, _local_call_options,
 )
 from .input_diagnostics import emit as emit_input_diagnostic, enabled as input_diagnostics_enabled
 
@@ -63,6 +64,8 @@ class PlayerActionRequest:
     intent: str
     method: str
     target_ref: str | None = None
+    physical_operation: str | None = None
+    tools: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for value in (self.request_id, self.session_id, self.world_id, self.intent, self.method):
@@ -72,6 +75,15 @@ class PlayerActionRequest:
             not isinstance(self.target_ref, str) or not self.target_ref or len(self.target_ref) > 1024
         ):
             raise ValueError("target_ref must be a bounded non-empty reference")
+        if self.physical_operation is not None and (
+                type(self.physical_operation) is not str or not self.physical_operation
+                or len(self.physical_operation)>160 or self.target_ref is None):
+            raise ValueError('Boolean operation requires a bounded exact operation and target')
+        if (type(self.tools) is not tuple or len(self.tools)>8
+                or any(type(t) is not str or not t or len(t)>1024 for t in self.tools)):
+            raise ValueError('tools must be a bounded tuple of exact identities')
+        if self.physical_operation is not None and self.tools:
+            raise ValueError('Boolean v1 does not accept tool parameters')
 
 
 @dataclass(frozen=True)
@@ -96,6 +108,136 @@ class _PendingClarification:
     candidates: tuple[tuple[AuthorizedTargetCandidate, str], ...]
     context_reads: tuple[WorldStateSlotRead, ...]
     original_cancellation: Event | None = None
+
+
+@dataclass(frozen=True)
+class _RequestFact:
+    stage: str
+    state: str
+    target: int | None
+    event_id: str | None
+    parent_id: str | None
+    timeline: str | None
+    canonical: str
+    processing: str
+    failure: int | None
+    late: bool
+    issuance: int | None = None
+
+
+def _input_step(history, stage, call, *args, target=None, parent=None, **kwargs):
+    """Capture at the producer, including calls which never return a result."""
+    if history is None:
+        return call(*args, **kwargs)
+    history.note(stage, "ENTERED", target, parent)
+    try:
+        result = call(*args, **kwargs)
+    except BaseException as error:
+        history.note(stage, "RAISED", target, parent, error=error)
+        raise
+    history.note(stage, "RETURNED", target, parent, published=result)
+    return result
+
+
+class _InputCallHistory:
+    """The service and its original task share one read-only evidence source."""
+
+    def __init__(self, service, request, *, handle=None, binding=None):
+        self.service = service
+        self.request = request
+        self.handle = handle
+        self.binding = binding
+        fence = service.processor.write_fence
+        permit = binding.permit if binding is not None else RuntimeWriteFence.current_permit()
+        self.generation = permit.restore_generation if permit is not None else (
+            fence.restore_generation if fence is not None else None
+        )
+        self.origin = (
+            id(service), id(request), request.request_id, request.session_id,
+            handle.value if handle is not None else None,
+            permit.session_id if permit is not None else None, self.generation,
+        )
+        self._lock = RLock()
+        self.calls = []
+        self._facts = []
+        self._issuances = []  # Keep identity tokens live, never expose message contents.
+        self._recording_failures = []
+        self._events = service.context.event_history
+        self._timeline = getattr(self._events, "timeline_id", None)
+
+    def _publish_fact(self, fact, target, failure):
+        self._facts.append((fact, target, failure))
+
+    def note(self, stage, state, target=None, parent=None, *, error=None, published=None):
+        # Keep the actual failure before any diagnostic read or publication.
+        failure = (error, error.__traceback__) if error is not None else None
+        event = target if isinstance(target, Event) else None
+        canonical = processing = "UNKNOWN"
+        try:
+            issuance = None
+            if stage in {"action_feedback", "observation_result", "narrative_fallback", "clarification"}:
+                # Presentation issues a fresh snapshot tuple for each actual send.
+                # Equality (including an idempotent match) is not producer identity.
+                if published is not None and published.request_id == self.request.request_id:
+                    issuance = getattr(getattr(published, "_receipt", None), "snapshot", None)
+            if (event is not None and state in {"RETURNED", "RAISED", "FOUND"}
+                    and stage in {"parent_dispatch", "child_dispatch", "existing_child"}):
+                source = self._events
+                if source is not None and source is self.service.context.event_history:
+                    initial = source.get_processing_status(event.id)
+                    stored = source.get_event(event.id)
+                    evidence = source.get_processing_evidence(event.id)
+                    status = source.get_processing_status(event.id)
+                    if status is not initial:
+                        processing = "STALE"
+                    elif status is not None:
+                        processing = status.name
+                    if status is initial and stored is not None and evidence is not None:
+                        canonical = ("PRESENT" if stored == event and evidence.has_trusted_source(event)
+                                     else "CONFLICT")
+            fact = _RequestFact(
+                stage, state, id(target) if target is not None else None,
+                event.id if event is not None else None, parent.id if parent is not None else None,
+                self._timeline, canonical, processing,
+                id(error) if error is not None else None, self._late(),
+                id(issuance) if issuance is not None else None,
+            )
+            with self._lock:
+                if issuance is not None:
+                    self._issuances.append(issuance)
+                self._publish_fact(fact, target, failure)
+        except BaseException as secondary:
+            if error is None and not isinstance(secondary, Exception):
+                raise
+            with self._lock:
+                self._recording_failures.append(
+                    (stage, state, target, failure, secondary, secondary.__traceback__)
+                )
+
+    def request_snapshot(self):
+        with self._lock:
+            return (tuple(item[0] for item in self._facts),
+                    tuple((stage, state, id(primary[0]) if primary else None, id(error))
+                          for stage, state, _, primary, error, _ in self._recording_failures))
+
+    def _late(self):
+        if self.binding is not None and self.binding.cancellation.is_set():
+            return True
+        fence = self.service.processor.write_fence
+        return fence is not None and (fence.frozen or fence.restore_generation != self.generation)
+
+    def invoke(self, provider, method, effect, **arguments):
+        with self._lock:
+            call = _LocalProviderCall(
+                self.origin, len(self.calls) + 1, method, provider, self._lock, self._late,
+            )
+            self.calls.append(call)
+        arguments.update(_local_call_options(effect, call))
+        return call.invoke(lambda: effect(self.request, **arguments))
+
+    def snapshot(self):
+        with self._lock:
+            return tuple(call.snapshot() for call in self.calls)
 
 
 class PlayerActionService:
@@ -134,6 +276,8 @@ class PlayerActionService:
         self.world_id = world_id
         self._requests: dict[str, tuple[str, object | None, PlayerActionOutcome | None]] = {}
         self._request_lock = RLock()
+        self._input_history_lock = RLock()
+        self._input_history = {}
         self.narrative_fallback = NarrativeFallbackService(narrative_fallback_provider)
         self.input_understanding_provider = input_understanding_provider
         self._fallback_diagnostics: dict[str, str] = {}
@@ -242,6 +386,12 @@ class PlayerActionService:
                     targets.add(visible.subject_ref)
         return tuple(sorted(targets))
 
+    def _known_physical_target(self, target):
+        # Appearance is authorization to address an observed object, never
+        # proof that an operation will succeed or that its state is known.
+        return any(item.fact_type=='object_appearance' and item.predicate in {'object_shape','object_detail'}
+                   and item.subject_ref==target for item in self._current_visible_environment())
+
     def _current_visible_environment(self) -> tuple:
         """Read only this observer's intact, presently local environment facts."""
         actor = self._actor()
@@ -322,13 +472,17 @@ class PlayerActionService:
     @staticmethod
     def _digest(request: PlayerActionRequest) -> str:
         payload = (request.session_id, request.world_id, request.intent, request.method, request.target_ref)
+        if request.physical_operation is not None:
+            payload += ('boolean-operation/v1',request.physical_operation)
+        if request.tools:
+            payload += ('tools/v1',request.tools)
         return sha256(json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     def _request_scope(self):
         # A synchronous host call starts one operation before Proposal creation.
         # Background tasks must retain their own capability, never replace it.
         fence = self.processor.write_fence
-        if (self.processor.action_expectations is not None and fence is not None
+        if (fence is not None
                 and RuntimeWriteFence.current_permit() is None
                 and active_player_task() is None):
             return fence.operation()
@@ -342,7 +496,7 @@ class PlayerActionService:
             return self._submit_action(request, self._digest(request))
 
     def _resume_event_delivery(
-        self, request_id: str, digest: str, event: Event,
+        self, request_id: str, digest: str, event: Event, history=None,
     ) -> PlayerActionOutcome:
         """Resume the recorded Event, never reinterpret or repeat its Attempt.
 
@@ -353,10 +507,10 @@ class PlayerActionService:
         if any stage fails again.
         """
         if self.context.event_history.get_processing_status(event.id) is not EventProcessingStatus.COMPLETE:
-            self.processor.dispatch_with_evidence(event)
-        batch = self.presentation.publish_event(event.id)
-        self._observe_arrival_environment(event)
-        feedback = self.presentation.publish_action_feedback(
+            _input_step(history, "parent_dispatch", self.processor.dispatch_with_evidence, event, target=event)
+        batch = _input_step(history, "event_output", self.presentation.publish_event, event.id, target=event)
+        _input_step(history, "arrival_scan", self._observe_arrival_environment, event, history, target=event)
+        feedback = _input_step(history, "action_feedback", self.presentation.publish_action_feedback,
             event.id, request_id, has_visible_result=bool(batch.messages),
         )
         status = self._status_for_event(event, feedback)
@@ -366,7 +520,7 @@ class PlayerActionService:
         self._requests[request_id] = (digest, event, result)
         return result
 
-    def _observe_arrival_environment(self, event: Event) -> None:
+    def _observe_arrival_environment(self, event: Event, history=None) -> None:
         """Issue local typed mechanism observations after a committed passage move."""
         if (event.type != "resolution" or not event.has_trusted_source("resolution")
                 or self.context.event_history.get_processing_status(event.id)
@@ -391,6 +545,8 @@ class PlayerActionService:
                 (event.id + "\0" + mechanism_id).encode("utf-8")
             ).hexdigest()[:32]
             recorded = self.context.event_history.get_event(observation_id)
+            if recorded is not None and history is not None:
+                history.note("existing_child", "FOUND", recorded, event)
             if recorded is None:
                 observed = SystemEventFactory().create(
                     event_id=observation_id, event_type="environment_state_observed",
@@ -398,18 +554,26 @@ class PlayerActionService:
                     simulation_tick=self.context.clock.current_time,
                     changes=[{"environment_id": mechanism_id}],
                 )
-                self.processor.dispatch_with_evidence(observed)
+                _input_step(history, "child_dispatch", self.processor.dispatch_with_evidence,
+                            observed, target=observed, parent=event)
             elif (recorded.type != "environment_state_observed"
                   or not recorded.has_trusted_source("system")
                   or recorded.changes != [{"environment_id": mechanism_id}]
                   or self.context.event_history.get_processing_status(observation_id)
                       is not EventProcessingStatus.COMPLETE):
                 raise RuntimeError("destination observation is incomplete or conflicting")
-            self.presentation.publish_event(observation_id)
+            _input_step(history, "child_output", self.presentation.publish_event, observation_id,
+                        target=observed if recorded is None else recorded, parent=event)
 
-    def _submit_action(
+    def _submit_action(self, request, digest, *, preclaimed=False, clarification=None, history=None):
+        from cognitive_world.player.action_source import player_request_scope
+        with player_request_scope(self, request, digest):
+            return self._submit_action_in_source(request, digest, preclaimed=preclaimed, clarification=clarification,
+                                                 history=history)
+
+    def _submit_action_in_source(
         self, request: PlayerActionRequest, digest: str, *, preclaimed: bool = False,
-        clarification: _PendingClarification | None = None,
+        clarification: _PendingClarification | None = None, history=None,
     ) -> PlayerActionOutcome:
         self._check_task_binding()
         actor = self._actor()
@@ -428,7 +592,9 @@ class PlayerActionService:
 
         if request.target_ref is not None:
             address = InteractionReference.parse(request.target_ref)
-            if address.namespace != "object" or address.identifier not in self.available_targets():
+            known = (self._known_physical_target(address.identifier) if request.physical_operation is not None
+                     else address.identifier in self.available_targets())
+            if address.namespace != "object" or not known:
                 raise PermissionError("target was not authorized by the player's observations")
         self._requests[request.request_id] = (digest, None, None)
         try:
@@ -437,16 +603,24 @@ class PlayerActionService:
                 method=request.method,
                 target_refs=() if request.target_ref is None else (request.target_ref,),
             ))
+            parameters = {'method':request.method}
+            if request.physical_operation is not None:
+                parameters['physical_operation'] = request.physical_operation
+            if request.tools:
+                parameters['tools'] = list(request.tools)
             proposal = ActionProposal(
                 proposal_id=f"player-proposal:{uuid4().hex}", agent_id=actor,
                 action_type=request.intent,
                 target_refs=[] if request.target_ref is None else [request.target_ref],
-                parameters={"method": request.method},
+                parameters=parameters,
             )
             if self.processor.action_expectations is not None:
                 from cognitive_world.cognition.action_expectation_source import _PLAYER_ENTRY_AUTHORITY
                 self.processor.action_expectations.issue_player_source(proposal,authority=_PLAYER_ENTRY_AUTHORITY)
             attempt = self.action_pipeline.create_attempt(proposal)
+            from cognitive_world.player.action_source import bind_player_attempt
+            from cognitive_world.cognition.action_expectation_source import _PLAYER_ENTRY_AUTHORITY
+            bind_player_attempt(self, request, attempt, authority=_PLAYER_ENTRY_AUTHORITY)
             before_location = None
             track_location = False
             if input_diagnostics_enabled():
@@ -467,7 +641,15 @@ class PlayerActionService:
                     pass
             b3_options = ({"action_proposal": proposal}
                           if self.resolution_flow.action_expectations is not None else {})
-            resolution, event = self.resolution_flow.execute_with_result(
+            execution_flow = self.resolution_flow
+            if request.physical_operation is not None:
+                from cognitive_world.physics.adapter import StateTransitionResolutionEngine
+                execution_flow = ActionResolutionFlow(
+                    StateTransitionResolutionEngine(self.context.world_state,self.context.event_history),
+                    world_state=self.context.world_state,event_history=self.context.event_history,
+                    action_expectations=self.processor.action_expectations,expectation_origin='player',
+                    safety_governance=self.context.safety_governance)
+            resolution, event = execution_flow.execute_with_result(
                 attempt, **b3_options, action_proposal_id=proposal.proposal_id,
                 simulation_tick=self.context.clock.capture(),
             )
@@ -499,7 +681,7 @@ class PlayerActionService:
                 if run.text is not None:
                     try:
                         self._check_task_binding()
-                        narrative = self.presentation.publish_narrative_fallback(
+                        narrative = _input_step(history, "narrative_fallback", self.presentation.publish_narrative_fallback,
                             state, run.text,
                         )
                     except Exception as exc:
@@ -516,6 +698,8 @@ class PlayerActionService:
                 self._requests[request.request_id] = (digest, None, result)
                 return result
             self._requests[request.request_id] = (digest, event, None)
+            if history is not None:
+                history.note("candidate", "BOUND", event)
             self._check_task_binding()
             # Recheck the original question at the existing final-write lock.
             # snapshot_scope does not acquire a replacement operation permit.
@@ -527,16 +711,18 @@ class PlayerActionService:
                         or not self._clarification_context_valid(clarification.context_reads)
                         or self._candidate_identities(clarification.candidates)
                             != self._candidate_identities(self._request_candidates())):
+                    if history is not None:
+                        history.note("parent_dispatch", "NOT_ENTERED", event)
                     return self._complete_input_result(request.request_id, digest,
                         PlayerActionOutcome(request.request_id, "clarification_expired"))
-                self.processor.dispatch_with_evidence(event)
+                _input_step(history, "parent_dispatch", self.processor.dispatch_with_evidence, event, target=event)
             self._diagnose_action_event(request.request_id, event, before_location,
                                         track_location=track_location)
-            batch = self.presentation.publish_event(event.id)
+            batch = _input_step(history, "event_output", self.presentation.publish_event, event.id, target=event)
             self._diagnose_action_event(request.request_id, event, before_location, batch,
                                         track_location=track_location)
-            self._observe_arrival_environment(event)
-            feedback = self.presentation.publish_action_feedback(
+            _input_step(history, "arrival_scan", self._observe_arrival_environment, event, history, target=event)
+            feedback = _input_step(history, "action_feedback", self.presentation.publish_action_feedback,
                 event.id, request.request_id, has_visible_result=bool(batch.messages),
             )
             result = PlayerActionOutcome(
@@ -593,12 +779,28 @@ class PlayerActionService:
             no_result_state=state,
         ))
 
-    def submit_input(self, request: PlayerInputRequest) -> PlayerActionOutcome:
+    def provider_evidence(self, request_id: str):
+        """Read local call history without waiting for the business request lock."""
+        with self._input_history_lock:
+            history = self._input_history.get(request_id)
+        return history.snapshot() if history is not None else ()
+
+    def submit_input(self, request: PlayerInputRequest, *, _history=None) -> PlayerActionOutcome:
         """Interpret raw input, then route only an authorized action candidate to the existing path."""
         with self._request_lock, self._request_scope():
-            return self._submit_input_locked(request)
+            if (_history is None or _history.service is not self
+                    or _history.request is not request):
+                return self._submit_input_locked(request, _history)
+            result = _input_step(_history, "service", self._submit_input_locked, request, _history)
+            # A completed service branch can explicitly record no parent.
+            # Missing cache entries or failed dispatches never imply this.
+            entry = self._requests.get(request.request_id)
+            if entry is not None and entry[2] is result and entry[1] is None:
+                _history.note("parent_result", "NO_EVENT")
+            _history.note("result", result.status)
+            return result
 
-    def _submit_input_locked(self, request: PlayerInputRequest) -> PlayerActionOutcome:
+    def _submit_input_locked(self, request: PlayerInputRequest, history) -> PlayerActionOutcome:
         if not isinstance(request, PlayerInputRequest):
             raise TypeError("PlayerInputRequest required")
         self._check_task_binding()
@@ -614,7 +816,7 @@ class PlayerActionService:
             if existing[2] is not None:
                 return existing[2]
             if existing[1] is not None:
-                return self._resume_event_delivery(request.request_id, digest, existing[1])
+                return self._resume_event_delivery(request.request_id, digest, existing[1], history)
             raise RuntimeError("request processing is incomplete; do not replay its interpretation")
         self._requests[request.request_id] = (digest, None, None)
         pending = self._pending_clarification
@@ -636,6 +838,8 @@ class PlayerActionService:
                 method="unparsed player input",
             ))
         except PermissionError:
+            if history is not None:
+                history.note("safety", "REFUSED")
             return self._complete_input_result(
                 request.request_id, digest,
                 PlayerActionOutcome(request.request_id, "rejected"),
@@ -689,6 +893,12 @@ class PlayerActionService:
             context_reads = pending.context_reads
             candidates = tuple(item for item, _ in candidate_pairs)
             candidate_refs = {item.handle: reference for item, reference in candidate_pairs}
+        if history is None:
+            history = _InputCallHistory(self, request)
+        if history.service is not self or history.request is not request:
+            raise PermissionError("input evidence does not match the original request")
+        with self._input_history_lock:
+            self._input_history[request.request_id] = history
         provider_returned = False
         try:
             emit_input_diagnostic(request.request_id, "provider_invocation",
@@ -703,8 +913,10 @@ class PlayerActionService:
                 # original request and select a currently offered method.
                 # Do not turn a number or yes/no answer directly into an
                 # executable action in the service layer.
-                assessment = resolver(request, original=pending.original,
-                                      prior=prior, candidates=candidates)
+                assessment = history.invoke(
+                    provider, "resolve_clarification", resolver, original=pending.original,
+                    prior=prior, candidates=candidates,
+                )
                 self._check_task_binding()
                 if assessment.status is InputUnderstandingStatus.INDEPENDENT_REQUEST:
                     self._pending_clarification = None
@@ -713,7 +925,9 @@ class PlayerActionService:
                     context_reads = self._clarification_context(candidate_pairs)
                     candidates = tuple(item for item, _ in candidate_pairs)
                     candidate_refs = {item.handle: reference for item, reference in candidate_pairs}
-                    assessment = candidate_interpreter(request, candidates=candidates)
+                    assessment = history.invoke(
+                        provider, "understand_candidates", candidate_interpreter, candidates=candidates,
+                    )
                 elif assessment.status in {InputUnderstandingStatus.ACTION,
                                            InputUnderstandingStatus.OBSERVE}:
                     selected = assessment.target_ref or prior.resolved_target_handle
@@ -740,9 +954,13 @@ class PlayerActionService:
                 self._pending_clarification = None
                 return self._input_failure(request, digest, "clarification_provider_unavailable")
             elif callable(candidate_interpreter):
-                assessment = candidate_interpreter(request, candidates=candidates)
+                assessment = history.invoke(
+                    provider, "understand_candidates", candidate_interpreter, candidates=candidates,
+                )
             else:
-                assessment = provider.understand(request, authorized_targets=admission_targets)
+                assessment = history.invoke(
+                    provider, "understand", provider.understand, authorized_targets=admission_targets,
+                )
             provider_returned = True
             if not isinstance(assessment, PlayerInputAssessment):
                 raise TypeError("input provider returned an untyped assessment")
@@ -772,6 +990,8 @@ class PlayerActionService:
                                   failure_type=type(exc).__name__,
                                   stopped_before_attempt=True)
             self._check_task_binding()
+            if history is not None:
+                history.note("interpretation", "FAILED", error=exc)
             return self._input_failure(
                 request, digest, "input_understanding_failed:" + type(exc).__name__,
             )
@@ -814,13 +1034,15 @@ class PlayerActionService:
                         PlayerActionOutcome(request.request_id, "target_unavailable"))
                 visible = tuple(item for item in visible if item.subject_ref == assessment.target_ref)
             if not visible:
+                if history is not None:
+                    history.note("observation", "EMPTY")
                 return self._complete_input_result(request.request_id, digest,
                     PlayerActionOutcome(request.request_id, "observation_empty"))
             try:
                 scope = fence.snapshot_scope() if fence is not None and binding is not None else nullcontext()
                 with scope:
                     self._check_task_binding()
-                    result = self.presentation.publish_observation_result(request.request_id, visible)
+                    result = _input_step(history, "observation_result", self.presentation.publish_observation_result, request.request_id, visible)
             except PlayerTaskAborted:
                 raise
             except Exception as exc:
@@ -849,7 +1071,7 @@ class PlayerActionService:
             if run.text is not None:
                 try:
                     self._check_task_binding()
-                    narrative = self.presentation.publish_narrative_fallback(state, run.text)
+                    narrative = _input_step(history, "narrative_fallback", self.presentation.publish_narrative_fallback, state, run.text)
                     recovery_action = None
                 except PlayerTaskAborted:
                     raise
@@ -887,7 +1109,7 @@ class PlayerActionService:
                 question = f"请选择一个当前可见的对象：{options}"
             try:
                 self._check_task_binding()
-                clarification = self.presentation.publish_clarification(
+                clarification = _input_step(history, "clarification", self.presentation.publish_clarification,
                     state, assessment.missing_information, question,
                 )
             except PlayerTaskAborted:
@@ -951,7 +1173,9 @@ class PlayerActionService:
                 request, digest, "input_assessment_invalid:" + type(exc).__name__,
             )
         self._check_task_binding()
-        return self._submit_action(action_request, digest, preclaimed=True, clarification=pending)
+        history.note("action_request", "BOUND", action_request)
+        return self._submit_action(action_request, digest, preclaimed=True, clarification=pending,
+                                   history=history)
 
     def has_completed_event_for_request(self, request_id: str, digest: str) -> bool:
         """Check canonical EventHistory for a committed request without exposing its Event."""
@@ -992,4 +1216,8 @@ class PlayerActionService:
             raise PermissionError("request has no matching committed Event to present")
         if self.context.event_history.get_processing_status(entry[1].id) is not EventProcessingStatus.COMPLETE:
             raise PermissionError("request Event is not canonically complete")
-        return self._resume_event_delivery(request.request_id, digest, entry[1])
+        with self._input_history_lock:
+            history = self._input_history.get(request.request_id)
+        if history is not None and history.request is not request:
+            history = None
+        return self._resume_event_delivery(request.request_id, digest, entry[1], history)

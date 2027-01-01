@@ -41,18 +41,28 @@ class Scene:
         return tuple(m.content for m in batch.messages), event
 
     def move(self):
-        from cognitive_world.decision import ActionPipeline, ActionProposal
+        from cognitive_world.decision import ActionPipeline
         from cognitive_world.resolution.action_flow import ActionResolutionFlow
         from cognitive_world.resolution.causal import MethodBasedResolutionEngine
+        from cognitive_world.player import PlayerActionService, PlayerActionRequest
         owner = "world:one:agent:worker"
         target = "world:one:mechanism:far/route"
-        attempt = ActionPipeline().create_attempt(ActionProposal("approach",owner,"Walk",[target],
-            {"method":"walk through the passage"}))
-        result,event = ActionResolutionFlow(MethodBasedResolutionEngine(world_state=self.world),
-            world_state=self.world,event_history=self.history).execute_with_result(attempt,
-                simulation_tick=self.clock.capture())
-        assert result.success and event is not None
-        self.processor.dispatch_with_evidence(event)
+        # Explicit test application composition plus a real authorized target
+        # Observation; constructing Scene alone grants no action receipt.
+        context = RuntimeContext(self.clock,self.world,self.history,agent_registry=self.agents,
+            observation_store=self.store,player_session=PlayerSessionBinding(
+                'position-player','player',PlayerMode.ROLEPLAY,controlled_agent_id=owner))
+        service = PlayerActionService(context,self.processor,ActionPipeline(),
+            ActionResolutionFlow(MethodBasedResolutionEngine(self.world),world_state=self.world),
+            InMemoryChatOutputGateway(context),world_id='world')
+        self.processor.dispatch_with_evidence(SystemEventFactory().create(event_id='known-route',
+            event_type='environment_state_observed',timestamp='',simulation_tick=self.clock.current_time,
+            changes=[{'environment_id':target}]))
+        result = service.submit(PlayerActionRequest('approach','position-player','world',
+            'Walk','walk through the passage',target))
+        event = next(e for e in self.history.get_events() if e.type=='resolution'
+                     and len(e.changes)>1 and e.changes[1].get('effect_type')=='actor_location_changed')
+        assert result.status=='resolved' and event is not None and event.changes[0]['success']
         return event
 
 

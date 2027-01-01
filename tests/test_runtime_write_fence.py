@@ -194,15 +194,38 @@ def test_generation_cannot_be_advanced_reentrantly_inside_commit():
 
 
 def test_old_action_proposal_cannot_be_resubmitted_after_generation_change():
-    fence = RuntimeWriteFence()
-    action_loop = AgentActionLoop(write_fence=fence)
+    from test_action_expectation import _fresh, _selected
+    from cognitive_world.cognition.action_expectation_source import require_current_selection
+
+    runtime, _, _, _ = _fresh()
+    fence = runtime.write_fence
+    action_loop = runtime.agent_action_loop
+    issuer = runtime.event_processor.action_expectations
+    assert action_loop.action_resolution_flow.action_expectations is issuer
     with fence.operation():
-        proposal = ActionProposal("p", "agent", "wait")
+        proposal, _ = _selected(runtime)
+        require_current_selection(proposal, issuer=issuer)
+        execution = action_loop.run_proposal_with_result(
+            proposal, simulation_tick=runtime.context.clock.capture())
+        assert execution.attempt.action_proposal_id == proposal.proposal_id
+        assert execution.resolution.confirmed
     fence.freeze_and_advance()
     fence.unfreeze()
     with fence.operation():
         with pytest.raises(PermissionError, match="candidate is not bound"):
-            action_loop.run_proposal_with_result(proposal)
+            runtime.agent_action_loop.run_proposal_with_result(proposal)
+        fresh_proposal, _ = _selected(runtime)
+        require_current_selection(fresh_proposal, issuer=issuer)
+        fresh_execution = action_loop.run_proposal_with_result(
+            fresh_proposal, simulation_tick=runtime.context.clock.capture())
+        assert fresh_execution.attempt.action_proposal_id == fresh_proposal.proposal_id
+        assert fresh_execution.resolution.confirmed
+
+    # A newly assembled canonical issuer cannot adopt another Runtime's source.
+    other_runtime, _, _, _ = _fresh()
+    with other_runtime.write_fence.operation():
+        with pytest.raises(PermissionError, match="bound v1 selection"):
+            other_runtime.agent_action_loop.run_proposal_with_result(proposal)
 
 
 def test_current_generation_event_and_self_model_updates_are_allowed_but_stale_self_model_is_not():

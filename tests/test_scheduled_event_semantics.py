@@ -1,5 +1,7 @@
 """Scheduled opportunities exercised through the real Runtime authority path."""
 
+from dataclasses import replace
+
 import pytest
 
 from cognitive_world.core.persistence import HmacPersistenceTrust, PersistedValueCodec
@@ -57,6 +59,101 @@ def test_enqueueing_is_not_formal_commitment(scheduled_light):
     assert runtime.last_scheduled_event_results == ()
 
 
+@pytest.mark.parametrize("commit_before_failure", [False, True])
+def test_failed_dispatch_distinguishes_canonical_commitment_and_batch_remainder(
+    scheduled_light, monkeypatch, commit_before_failure,
+):
+    runtime, event, _ = scheduled_light
+    scheduler = runtime.context.scheduler
+    first = ScheduledEvent(1, event)
+    second = ScheduledEvent(1, SystemEventFactory().create(
+        event_id="later-light", event_type="room_light_changed",
+        timestamp="scheduled-description",
+        changes=[{"room_id": "room-a", "from_light_on": True, "to_light_on": False}],
+    ))
+    for item in (first, second):
+        scheduler.schedule(item)
+    dispatch = runtime.event_processor.dispatch
+    failure = ValueError("dispatch failed")
+    calls = []
+
+    def fail_first(item):
+        calls.append(item)
+        if item is first:
+            if commit_before_failure:
+                dispatch(item)
+                runtime.context.event_history.mark_observations_pending(event.id)
+            raise failure
+        return None
+
+    monkeypatch.setattr(runtime.event_processor, "dispatch", fail_first)
+    runtime.step()
+
+    batch, = scheduler.responsibility_evidence().batches
+    a, b = batch.items
+    assert a.effects[0].failure.error is failure
+    assert a.effects[0].outcome == "RAISED_UNKNOWN"
+    assert a.admission.scheduled is first and b.admission.scheduled is second
+    if commit_before_failure:
+        assert calls == [first]
+        assert a.canonical_commitment == "PRESENT"
+        assert a.delivery == "OBSERVATIONS_PENDING"
+        assert b.disposition == "UNPROCESSED" and not b.effects
+        assert runtime.context.event_history.get_events() == (event,)
+    else:
+        assert calls == [first, second]
+        assert a.canonical_commitment == a.delivery == "UNKNOWN"
+        assert b.effects[0].outcome == "RETURNED"
+        assert b.canonical_commitment == "UNKNOWN"
+        assert_unprocessed(runtime, event)
+    assert batch.retired and scheduler.get_due_events(2) == ()
+
+
+def test_freeze_after_extraction_retains_original_generation_without_requeue(scheduled_light, monkeypatch):
+    runtime, event, _ = scheduled_light
+    scheduler = runtime.context.scheduler
+    scheduled = ScheduledEvent(1, event)
+    scheduler.schedule(scheduled)
+    bind = runtime._bind_processor_dependencies
+    original_generation = runtime.write_fence.restore_generation
+
+    def bind_then_freeze():
+        bind()
+        runtime.write_fence.freeze_and_advance()
+
+    monkeypatch.setattr(runtime, "_bind_processor_dependencies", bind_then_freeze)
+    assert runtime.step() == ()
+    batch, = scheduler.responsibility_evidence().batches
+    item, = batch.items
+    assert batch.invocation.generation == original_generation
+    assert runtime.write_fence.restore_generation != original_generation
+    assert item.admission.scheduled is scheduled
+    assert item.effects[0].outcome == "RAISED_UNKNOWN"
+    assert isinstance(item.effects[0].failure.error, PermissionError)
+    assert_unprocessed(runtime, event)
+    assert scheduler.get_due_events(2) == ()
+
+
+def test_equal_untrusted_event_does_not_inherit_previous_commitment(scheduled_light):
+    runtime, event, _ = scheduled_light
+    scheduler = runtime.context.scheduler
+    scheduler.schedule(ScheduledEvent(1, event))
+    runtime.step()
+    similar = replace(event)
+    assert similar == event and similar is not event and not similar.has_trusted_source()
+    scheduler.schedule(ScheduledEvent(2, similar))
+
+    runtime.step()
+
+    committed, rejected = scheduler.responsibility_evidence().batches
+    assert committed.items[0].canonical_commitment == "PRESENT"
+    item, = rejected.items
+    assert item.downstream_event is similar
+    assert item.effects[0].outcome == "RAISED_UNKNOWN"
+    assert item.canonical_commitment == item.delivery == "UNKNOWN"
+    assert runtime.context.event_history.get_events() == (event,)
+
+
 def test_future_opportunity_is_unprocessed_until_due(scheduled_light):
     runtime, event, _ = scheduled_light
     runtime.context.scheduler.schedule(ScheduledEvent(2, event))
@@ -86,6 +183,10 @@ def test_zero_budget_does_not_commit_due_opportunity(scheduled_light):
     assert record.failure_type == "event_budget_exhausted"
     assert runtime.context.clock.current_time == 1
     assert_unprocessed(runtime, event)
+    batch, = runtime.context.scheduler.responsibility_evidence().batches
+    item, = batch.items
+    assert item.disposition == "EVENT_BUDGET_EXHAUSTED"
+    assert batch.retired and not item.effects
 
 
 def test_budget_skipped_opportunity_is_not_automatically_retried(scheduled_light):

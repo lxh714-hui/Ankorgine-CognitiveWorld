@@ -47,7 +47,7 @@ from cognitive_world.runtime.recovery import (
     ActiveRuntimeSlot, RestoreCoordinator, RestoreState, RuntimeRestoreError,
 )
 from cognitive_world.runtime.runtime import SimulationRuntime
-from cognitive_world.runtime.scheduler import EventScheduler
+from cognitive_world.runtime.scheduler import EventScheduler, ScheduledEvent, _Invocation, _consume_batch
 from cognitive_world.runtime.conflict_opportunity import ConflictOpportunityScheduler
 from cognitive_world.runtime.write_fence import RuntimeWriteFence
 from cognitive_world.safety.governance import UniversalSafetyGovernance
@@ -440,6 +440,82 @@ def test_restored_runtime_keeps_same_goal_id_owner_scoped_in_agent_turn():
         )
         assert decision.goals[0].owner_id == owner
         assert decision.goals[0].description == expected
+
+
+def test_p49_slot_keeps_original_batch_and_its_late_outcome_after_swap():
+    trust, checkpoint, cognition, roster, manifest, fork, source = _signed_inputs()
+    staged = _stage(active_runtime=source, trust=trust, checkpoint=checkpoint,
+                    cognition_bytes=cognition, roster=roster, manifest=manifest, fork=fork)
+    slot = ActiveRuntimeSlot(source)
+    coordinator = RestoreCoordinator(slot)
+    scheduler = source.context.scheduler
+    scheduled = ScheduledEvent(1, make_system_event(event_id="p49-original"))
+    scheduler.schedule(scheduled)
+    invocation = _Invocation(source.write_fence.session_id, source.write_fence.restore_generation)
+
+    with _consume_batch(scheduler._extract(1, invocation)) as batch:
+        with batch.effect(0, "EVENT_DISPATCH", scheduled):
+            assert coordinator.activate(staged) is staged.runtime
+            record, = slot.scheduler_history()
+            receipt = record.frozen.event
+            captured, = receipt.captured.batches
+            assert captured.items[0].effects[0].outcome == "ENTERED"
+            assert not captured.retired
+
+    original, = receipt.observe().batches
+    assert original.invocation is invocation
+    assert original.items[0].admission.scheduled is scheduled
+    assert original.items[0].effects[0].outcome == "RETURNED"
+    assert original.retired and receipt.coverage == "UNKNOWN"
+    assert receipt.captured.batches[0] is captured
+    assert record.publication_generation == 0
+    assert record.session_id == invocation.session_id
+    assert slot.current.context.scheduler is not scheduler
+
+
+@pytest.mark.parametrize("writes_before_failure", [False, True])
+@pytest.mark.parametrize("swap_fails", [False, True])
+def test_p49_custody_failure_preserves_generation_gap_and_swap_outcome(
+    monkeypatch, writes_before_failure, swap_fails,
+):
+    class FailingCustodian(list):
+        def append(self, record):
+            if writes_before_failure:
+                super().append(record)
+            raise OSError("history custody unavailable")
+
+    trust, checkpoint, cognition, roster, manifest, fork, source = _signed_inputs()
+    staged = _stage(active_runtime=source, trust=trust, checkpoint=checkpoint,
+                    cognition_bytes=cognition, roster=roster, manifest=manifest, fork=fork)
+    slot = ActiveRuntimeSlot(source)
+    coordinator = RestoreCoordinator(slot)
+    slot._scheduler_history = FailingCustodian()
+    scheduled = ScheduledEvent(1, make_system_event(event_id="p49-custody-gap"))
+    source.context.scheduler.schedule(scheduled)
+    if swap_fails:
+        original = RuntimeError("pointer swap failed")
+
+        def fail_publish(*args, **kwargs):
+            raise original
+
+        monkeypatch.setattr(slot, "_publish", fail_publish)
+        with pytest.raises(RuntimeRestoreError) as caught:
+            coordinator.activate(staged)
+        assert caught.value.__cause__ is original
+        assert slot.current is source and slot.state is RestoreState.RECOVERY_REQUIRED
+        assert slot.snapshot().publication_generation == 0
+    else:
+        assert coordinator.activate(staged) is staged.runtime
+        assert slot.current is staged.runtime and slot.state is RestoreState.ACTIVE_NEW
+        assert slot.snapshot().publication_generation == 1
+
+    history, = slot.scheduler_history()
+    assert source.write_fence.retired
+    assert history.publication_generation == 0
+    assert history.session_id == source.write_fence.session_id
+    assert history.custody == "UNKNOWN"
+    assert history.before_freeze.event.captured.queued[0].scheduled is scheduled
+    assert history.frozen.event.observe().queued[0].scheduled is scheduled
 
 
 def test_recovery_required_runtime_stays_closed_until_verified_runtime_activation():
@@ -839,6 +915,8 @@ def test_failure_at_publication_boundary_leaves_no_writable_runtime():
                     cognition_bytes=cognition, roster=roster, manifest=manifest, fork=fork)
     slot = ActiveRuntimeSlot(source)
     coordinator = RestoreCoordinator(slot)
+    scheduled = ScheduledEvent(1, make_system_event(event_id="p49-failed-swap"))
+    source.context.scheduler.schedule(scheduled)
 
     def fail_publish(*args, **kwargs):
         raise RuntimeError("injected publication failure")
@@ -853,6 +931,10 @@ def test_failure_at_publication_boundary_leaves_no_writable_runtime():
     assert slot.current is source
     assert source.write_fence.retired and source.write_fence.frozen
     assert staged.runtime.write_fence.frozen and staged.runtime.write_fence.staged_only
+    history, = slot.scheduler_history()
+    assert history.publication_generation == 0
+    assert history.frozen.coverage == "UNKNOWN"
+    assert history.frozen.event.observe().queued[0].scheduled is scheduled
     with pytest.raises(PermissionError):
         source.write_fence.capture()
     with pytest.raises(PermissionError):
@@ -966,6 +1048,334 @@ def test_same_runtime_cannot_be_owned_by_two_active_slots():
     assert first.current is runtime
 
 
+def test_slot_reinitialization_preserves_runtime_lock_and_coordinator():
+    _, _, _, _, _, _, runtime = _signed_inputs()
+    slot = ActiveRuntimeSlot(runtime)
+    coordinator = RestoreCoordinator(slot)
+    before = slot.snapshot()
+    lock = slot._lock
+    with pytest.raises(PermissionError):
+        slot.__init__(runtime)
+    assert slot.snapshot() == before
+    assert slot.current is runtime
+    assert slot._lock is lock
+    assert slot._coordinator() is coordinator
+
+
+def test_failed_slot_initialization_cannot_be_retried_or_consumed():
+    slot = ActiveRuntimeSlot.__new__(ActiveRuntimeSlot)
+    with pytest.raises(TypeError):
+        slot.__init__(object())
+    with pytest.raises(PermissionError):
+        slot.__init__(object())
+    for consume in (slot.snapshot, lambda: slot.current, lambda: slot.state,
+                    lambda: RestoreCoordinator(slot)):
+        with pytest.raises(PermissionError):
+            consume()
+
+
+class _SlotInitializationInterrupt(BaseException):
+    pass
+
+
+def _assert_slot_consumers_reject(slot):
+    before = dict(vars(slot))
+    for consume in (slot.snapshot, lambda: slot.current, lambda: slot.state,
+                    lambda: slot._bind_coordinator(object()),
+                    lambda: slot._set_state(object(), RestoreState.ACTIVE),
+                    lambda: slot._publish(object(), None, None),
+                    lambda: RestoreCoordinator(slot)):
+        with pytest.raises(PermissionError):
+            consume()
+        assert vars(slot).keys() == before.keys()
+        assert all(vars(slot)[name] is value for name, value in before.items())
+
+
+@pytest.mark.parametrize("phase", ["qualified", "partial", "registered", "precommit", "postcommit"])
+@pytest.mark.parametrize("failure_type", [RuntimeError, _SlotInitializationInterrupt])
+def test_slot_initialization_failure_boundaries(monkeypatch, phase, failure_type):
+    from cognitive_world.runtime import recovery
+    _, _, _, _, _, _, runtime = _signed_inputs()
+    slot = ActiveRuntimeSlot.__new__(ActiveRuntimeSlot)
+    failure = failure_type(phase)
+    original_claim = recovery._claim_active_slot
+    original_setattr = ActiveRuntimeSlot.__setattr__
+    fired = []
+
+    def assign(self, name, value):
+        hit = (self is slot and not fired and (
+            (phase == "qualified" and name == "_initialization" and value[0] == "initializing")
+            or (phase == "partial" and name == "_lock")
+            or (phase in {"precommit", "postcommit"} and name == "_initialization" and value[0] == "complete")))
+        if hit and phase == "precommit":
+            fired.append(True)
+            raise failure
+        original_setattr(self, name, value)
+        if hit:
+            fired.append(True)
+            raise failure
+
+    def claim(current, target):
+        original_claim(current, target)
+        if current is slot and phase == "registered":
+            raise failure
+
+    monkeypatch.setattr(ActiveRuntimeSlot, "__setattr__", assign)
+    monkeypatch.setattr(recovery, "_claim_active_slot", claim)
+    with pytest.raises(failure_type) as caught:
+        slot.__init__(runtime)
+    assert caught.value is failure
+    assert slot._initialization == (("complete", None) if phase == "postcommit" else ("failed", None))
+    with pytest.raises(PermissionError):
+        slot.__init__(runtime)
+    if phase == "postcommit":
+        assert slot.current is runtime
+    else:
+        _assert_slot_consumers_reject(slot)
+        assert slot._initialization_failures[0][0] is failure
+    if phase in {"registered", "precommit", "postcommit"}:
+        assert recovery._ACTIVE_RUNTIME_OWNERS[id(runtime)][1]() is slot
+
+
+@pytest.mark.parametrize("propagate", [False, True])
+def test_slot_recursive_initialization_cannot_poison_owner(monkeypatch, propagate):
+    from cognitive_world.runtime import recovery
+    _, _, _, _, _, _, runtime = _signed_inputs()
+    slot = ActiveRuntimeSlot.__new__(ActiveRuntimeSlot)
+    original = recovery._claim_active_slot
+    rejection = []
+    def claim(current, target):
+        owner = current._initialization[1]
+        with pytest.raises(PermissionError) as caught:
+            current.__init__(target)
+        rejection.append(caught.value)
+        assert current._initialization == ("initializing", owner)
+        if propagate:
+            raise caught.value
+        original(current, target)
+    monkeypatch.setattr(recovery, "_claim_active_slot", claim)
+    if propagate:
+        with pytest.raises(PermissionError) as caught:
+            slot.__init__(runtime)
+        assert caught.value is rejection[0]
+        _assert_slot_consumers_reject(slot)
+    else:
+        slot.__init__(runtime)
+        assert slot.current is runtime
+
+
+def test_slot_concurrent_rejection_cannot_poison_owner(monkeypatch):
+    from threading import Event, Thread
+    from cognitive_world.runtime import recovery
+    _, _, _, _, _, _, runtime = _signed_inputs()
+    slot = ActiveRuntimeSlot.__new__(ActiveRuntimeSlot)
+    entered, release, rejected = Event(), Event(), Event()
+    errors, locks, owners = [], [], []
+    original = recovery._claim_active_slot
+    def claim(current, target):
+        locks.append(current._lock)
+        owners.append(current._initialization[1])
+        entered.set()
+        assert release.wait(5)
+        original(current, target)
+    def initialize():
+        try:
+            slot.__init__(runtime)
+        except BaseException as error:
+            errors.append(error)
+    def duplicate():
+        try:
+            with pytest.raises(PermissionError):
+                slot.__init__(runtime)
+            assert slot._initialization == ("initializing", owners[0])
+            rejected.set()
+        except BaseException as error:
+            errors.append(error)
+    monkeypatch.setattr(recovery, "_claim_active_slot", claim)
+    first = Thread(target=initialize, daemon=True)
+    second = Thread(target=duplicate, daemon=True)
+    first.start()
+    try:
+        assert entered.wait(5)
+        second.start()
+        assert rejected.wait(5)
+    finally:
+        release.set()
+        first.join(5)
+        if second.ident is not None:
+            second.join(5)
+    assert not first.is_alive() and not second.is_alive()
+    assert errors == [] and len(locks) == 1
+    assert slot._lock is locks[0] and slot.current is runtime
+    coordinator = RestoreCoordinator(slot)
+    before = slot.snapshot()
+    with pytest.raises(PermissionError):
+        slot.__init__(runtime)
+    assert slot._lock is locks[0] and slot._coordinator() is coordinator
+    assert slot.snapshot() == before
+    assert recovery._ACTIVE_RUNTIME_OWNERS[id(runtime)][1]() is slot
+
+
+@pytest.mark.parametrize("operation_type,terminal_type", [
+    (RuntimeError, ValueError), (RuntimeError, _SlotInitializationInterrupt),
+    (_SlotInitializationInterrupt, ValueError), (_SlotInitializationInterrupt, KeyboardInterrupt),
+])
+def test_slot_failed_terminalization_preserves_both_failures(monkeypatch, operation_type, terminal_type):
+    from cognitive_world.runtime import recovery
+    _, _, _, _, _, _, runtime = _signed_inputs()
+    slot = ActiveRuntimeSlot.__new__(ActiveRuntimeSlot)
+    operation, terminal = operation_type("operation"), terminal_type("terminal")
+    original_setattr = ActiveRuntimeSlot.__setattr__
+    def claim(current, target):
+        raise operation
+    def assign(self, name, value):
+        if self is slot and name == "_initialization" and value[0] == "failed":
+            raise terminal
+        original_setattr(self, name, value)
+    monkeypatch.setattr(recovery, "_claim_active_slot", claim)
+    monkeypatch.setattr(ActiveRuntimeSlot, "__setattr__", assign)
+    expected = terminal if isinstance(operation, Exception) and not isinstance(terminal, Exception) else operation
+    with pytest.raises(BaseException) as caught:
+        slot.__init__(runtime)
+    assert caught.value is expected
+    assert slot._initialization[0] == "initializing"
+    failures = slot._initialization_failures
+    assert len(failures) == 1 and failures[0][0] is operation
+    if expected is operation:
+        assert caught.value.__cause__ is terminal
+    else:
+        assert caught.value.__context__ is operation
+    assert operation.__traceback__ is not None and terminal.__traceback__ is not None
+    assert all(trace is not None for _, trace in failures)
+    _assert_slot_consumers_reject(slot)
+    with pytest.raises(PermissionError):
+        slot.__init__(runtime)
+
+
+def test_slot_non_owner_fallback_interruption_preserves_owner_evidence(monkeypatch):
+    from threading import Event, Thread, current_thread
+    from cognitive_world.runtime import recovery
+    _, _, _, _, _, _, runtime = _signed_inputs()
+    slot = ActiveRuntimeSlot.__new__(ActiveRuntimeSlot)
+    entered, rejected, owner_done, release_b = Event(), Event(), Event(), Event()
+    operation = RuntimeError("owner operation")
+    terminal = ValueError("owner terminalization")
+    interruption = _SlotInitializationInterrupt("non-owner interruption")
+    results, evidence = {}, {}
+    original_claim = recovery._claim_active_slot
+    original_setattr = ActiveRuntimeSlot.__setattr__
+    actual_lock = slot._initialization_lock
+
+    class ObservedControl:
+        def __init__(self):
+            self.b_entries = 0
+        def __enter__(self):
+            if current_thread().name == "slot-non-owner":
+                self.b_entries += 1
+                if self.b_entries == 2:
+                    rejected.set()
+                    assert release_b.wait(5)
+                    raise interruption
+            actual_lock.acquire()
+            return self
+        def __exit__(self, *args):
+            actual_lock.release()
+        def acquire(self, blocking=True):
+            return actual_lock.acquire(blocking=blocking)
+        def release(self):
+            actual_lock.release()
+
+    slot._initialization_lock = ObservedControl()
+    def claim(current, target):
+        original_claim(current, target)
+        evidence["business"] = (current._runtime, current._lock, current._coordinator,
+                                current._publication_generation)
+        entered.set()
+        assert rejected.wait(5)
+        raise operation
+    def assign(self, name, value):
+        if self is slot and name == "_initialization" and value[0] == "failed":
+            raise terminal
+        original_setattr(self, name, value)
+    def initialize(key):
+        try:
+            slot.__init__(runtime)
+        except BaseException as error:
+            results[key] = error
+        finally:
+            if key == "a":
+                evidence["failures"] = slot._initialization_failures
+                evidence["state"] = slot._initialization
+                evidence["registration"] = recovery._ACTIVE_RUNTIME_OWNERS[id(runtime)]
+                owner_done.set()
+
+    monkeypatch.setattr(recovery, "_claim_active_slot", claim)
+    monkeypatch.setattr(ActiveRuntimeSlot, "__setattr__", assign)
+    a = Thread(target=initialize, args=("a",), name="slot-owner", daemon=True)
+    b = Thread(target=initialize, args=("b",), name="slot-non-owner", daemon=True)
+    a.start()
+    try:
+        assert entered.wait(5)
+        b.start()
+        assert owner_done.wait(5)
+    finally:
+        release_b.set()
+        rejected.set()
+        a.join(5)
+        if b.ident is not None:
+            b.join(5)
+    assert not a.is_alive() and not b.is_alive()
+    assert results["a"] is operation and results["b"] is interruption
+    assert isinstance(interruption.__context__, PermissionError)
+    assert slot._initialization_failures is evidence["failures"]
+    assert slot._initialization is evidence["state"]
+    assert slot._initialization_failures[0][0] is operation
+    assert len(slot._initialization_failures) == 1
+    assert results["a"].__cause__ is terminal
+    assert terminal.__traceback__ is not None
+    assert all(tb is not None for _, tb in evidence["failures"])
+    assert all(left is right for left, right in zip(
+        (slot._runtime, slot._lock, slot._coordinator, slot._publication_generation),
+        evidence["business"]))
+    assert recovery._ACTIVE_RUNTIME_OWNERS[id(runtime)] is evidence["registration"]
+    _assert_slot_consumers_reject(slot)
+
+
+def test_slot_terminalization_never_reacquires_for_diagnostics(monkeypatch):
+    from cognitive_world.runtime import recovery
+    _, _, _, _, _, _, runtime = _signed_inputs()
+    slot = ActiveRuntimeSlot.__new__(ActiveRuntimeSlot)
+    actual = slot._initialization_lock
+    operation, terminal = RuntimeError("operation"), ValueError("terminal")
+    original_setattr = ActiveRuntimeSlot.__setattr__
+    class Control:
+        def __enter__(self):
+            actual.acquire()
+            return self
+        def __exit__(self, *args):
+            actual.release()
+        def acquire(self, *args, **kwargs):
+            pytest.fail("diagnostic fallback attempted a second acquisition")
+        def release(self):
+            pytest.fail("diagnostic fallback attempted a manual release")
+    slot._initialization_lock = Control()
+    def claim(current, target):
+        raise operation
+    def assign(self, name, value):
+        if self is slot and name == "_initialization" and value[0] == "failed":
+            raise terminal
+        original_setattr(self, name, value)
+    monkeypatch.setattr(recovery, "_claim_active_slot", claim)
+    monkeypatch.setattr(ActiveRuntimeSlot, "__setattr__", assign)
+    with pytest.raises(RuntimeError) as caught:
+        slot.__init__(runtime)
+    assert caught.value is operation and caught.value.__cause__ is terminal
+    assert slot._initialization[0] == "initializing"
+    assert slot._initialization_failures[0][0] is operation
+    assert slot._initialization_failures[0][1] is not None
+    _assert_slot_consumers_reject(slot)
+
+
 @pytest.mark.parametrize("tamper", ["world", "cognition", "signed_input"])
 def test_activation_reverifies_staged_contents_before_freezing_active_runtime(tamper):
     trust, checkpoint, cognition, roster, manifest, fork, active = _signed_inputs()
@@ -992,3 +1402,120 @@ def test_activation_reverifies_staged_contents_before_freezing_active_runtime(ta
     assert active.snapshot() == before
     assert active.write_fence.restore_generation == generation
     assert not active.write_fence.frozen and not active.write_fence.retired
+
+
+def _p416_next_stage(active, inputs, roster, trust, parent):
+    timeline = active.context.event_history.timeline_id
+    with active.write_fence.operation():
+        snapshot = CognitiveStateSnapshot.capture(
+            cognition=inputs.cognition, memory_store=inputs.memory_store, runtime=active,
+            agent_contexts=(active.cognition_context_provider(active.context.agent_registry.get("agent-a")),),
+            timeline_id=timeline, trust=trust,
+        )
+    checkpoint = active.context.world_state.export_persisted_snapshot(
+        event_history=active.context.event_history, simulation_tick=4, trust=trust, timeline_id=timeline,
+    )
+    evidence = dict(world_checkpoint=checkpoint, cognitive_snapshot=snapshot.to_bytes(),
+                    expected_agents=roster, trust=trust, memory_revision_lineage=inputs.memory_revision_lineage,
+                    event_history_resolver=lambda key: parent if key == inputs.fork_checkpoint_id else None)
+    manifest = SnapshotBundleManifest.create(**evidence)
+    bundle = manifest.verify_and_stage(**evidence)
+    fork = TimelineForkManifest.create_from_checkpoint(
+        checkpoint_manifest=manifest, verified_bundle=bundle, trust=trust, timeline_id="p416-grandchild",
+    )
+    return IsolatedRuntimeReconstructionFactory.stage(
+        active_runtime=active, checkpoint_manifest=manifest, fork_manifest=fork,
+        assembler=LocalRuntimeAssembler(trust), dependencies=_dependency_manifest(), **evidence,
+    )
+
+
+@pytest.mark.parametrize("case", ["b01", "b02", "b03", "b04", "b05", "b06"])
+def test_p416_retirement_index(case, monkeypatch):
+    from anchor_desktop.app import _slot_index
+
+    trust, checkpoint, cognition, roster, manifest, fork, source = _signed_inputs()
+    staged = _stage(active_runtime=source, trust=trust, checkpoint=checkpoint,
+                    cognition_bytes=cognition, roster=roster, manifest=manifest, fork=fork)
+    slot = ActiveRuntimeSlot(source)
+    coordinator = RestoreCoordinator(slot)
+    submitted = []
+
+    class FailAppend(list):
+        def append(self, record):
+            submitted.append(record)
+            if case == "b05":
+                super().append(record)
+            raise OSError("custody")
+
+    if case in ("b04", "b05"):
+        slot._scheduler_history = FailAppend()
+    if case == "b03":
+        error = RuntimeError("swap")
+
+        def reject(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(slot, "_publish", reject)
+        with pytest.raises(RuntimeRestoreError) as caught:
+            coordinator.activate(staged)
+        assert caught.value.__cause__ is error
+        assert slot.current is source and slot.state is RestoreState.RECOVERY_REQUIRED
+    else:
+        assert coordinator.activate(staged) is staged.runtime
+    assert source.write_fence.retired
+    if case == "b02":
+        next_stage = _p416_next_stage(staged.runtime, staged._inputs, roster, trust, source.context.event_history)
+        assert coordinator.activate(next_stage) is next_stage.runtime
+    if case == "b06":
+        slot._scheduler_history.clear()  # Inject a lost record after a successful swap.
+    cut = slot._try_scheduler_history_evidence()
+    index, missing = _slot_index(cut, source)
+    assert cut.publication.runtime is slot.current
+    if case == "b06":
+        assert not index and missing == ((0, 1),)
+        return
+    assert not missing
+    valid, origins, first = index[0]
+    assert first.session_id == source.write_fence.session_id
+    assert first.frozen.event._source is source.context.event_scheduler._history
+    if case in ("b04", "b05"):
+        assert len(submitted) == len(index) == len(cut.gaps) == 1
+        assert first.frozen is submitted[0].frozen
+        assert valid == "UNKNOWN"
+        assert [p[0] for p in origins] == (["record", "gap"] if case == "b05" else ["gap"])
+    else:
+        assert valid == "VALID" and first is slot.scheduler_history()[0]
+    if case == "b02":
+        assert list(index) == [0, 1] and cut.publication.publication_generation == 2
+        assert index[1][2].session_id == staged.runtime.write_fence.session_id
+        assert index[1][2].frozen.event._source is staged.runtime.context.event_scheduler._history
+    else:
+        assert list(index) == [0] and cut.publication.publication_generation == int(case != "b03")
+
+
+def test_p416_d01_nonblocking_slot_read():
+    from threading import Event, Thread
+    slot = ActiveRuntimeSlot(_signed_inputs()[-1])
+    for lock in (slot._initialization_lock, slot._lock):
+        done, result = Event(), []
+
+        def observe():
+            result.append(slot._try_scheduler_history_evidence())
+            done.set()
+
+        with lock:
+            observer = Thread(target=observe)
+            observer.start()
+            assert done.wait(5)
+        observer.join(5)
+        assert not observer.is_alive() and result == [None]
+    assert slot._try_scheduler_history_evidence().entries == ()
+
+
+def test_p416_d02_recursive_slot_read():
+    slot = ActiveRuntimeSlot(_signed_inputs()[-1])
+    for lock in (slot._initialization_lock, slot._lock):
+        with lock:
+            assert slot._try_scheduler_history_evidence() is None
+            assert lock._is_owned()
+    assert slot._try_scheduler_history_evidence().publication.runtime is slot.current

@@ -96,7 +96,7 @@ def test_signed_processor_path_exports_and_restores_isolated_world_and_event_his
     )
 
 
-def test_signed_confirmed_failure_retains_verifiable_attempt_source_without_slot_change():
+def test_unbound_confirmed_failure_cannot_publish_signed_history():
     from cognitive_world.decision.attempt import Attempt
     from cognitive_world.event.attempt_source import verify_confirmed_failure_event
     from cognitive_world.event.factory import EventFactory
@@ -131,18 +131,15 @@ def test_signed_confirmed_failure_retains_verifiable_attempt_source_without_slot
         "source_refs": ("world_state:environment:door-a",),
         "state_slot_reads": reads,
     }).resolve(attempt)
-    event = EventFactory().create_from_resolution(result)
-    processor.process(event, world)
+    before = world.environment
+    assert result._has_valid_confirmation(attempt)
+    with pytest.raises(PermissionError, match="execution source"):
+        EventFactory().create_from_resolution(result)
     assert world.environment["door-a"].is_locked is True
-    assert not world.changed_slot_records_for_event(event.id)
-    assert verify_confirmed_failure_event(history.get_event(event.id), attempt=attempt)
-
-    restored_events, _, _ = verify_and_restore_event_records(
-        history.export_persisted_records(), codec=PersistedValueCodec(), trust=trust,
-        expected_timeline_id="timeline-a",
-    )
-    assert len(restored_events) == 1
-    assert verify_confirmed_failure_event(restored_events[0])
+    assert world.environment == before
+    assert not world.changed_slot_records_for_event('event:' + result.resolution_id)
+    assert history.get_events() == ()
+    assert not history.export_persisted_records()
 
 
 def test_initialization_origins_remain_distinct_from_event_origins():

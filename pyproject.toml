@@ -7,6 +7,7 @@ name = "cognitive-world"
 version = "1.0.0"
 description = "CognitiveWorld core package"
 requires-python = ">=3.10"
+dependencies = ["rfc8785==0.1.4"]
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
 

@@ -330,6 +330,123 @@ Every future Core/application/UI slice must check framework independence, long-r
 
 Suggest a bounded central architecture review when a change crosses multiple modules or reveals drift between application, Presentation, Runtime, and client contracts. For a local change with clear existing contracts, perform the boundary check within that slice and keep scope local. A new UI or asynchronous task system should be planned as a separate deliverable with lifecycle, recovery, authorization, and projection acceptance criteria; this gate does not imply that such infrastructure exists today.
 
+## P4.2 F1 — completed, implemented, regression-tested, independently accepted
+
+**P4.2 F1 — COMPLETED: IMPLEMENTED, REGRESSION-TESTED, INDEPENDENTLY ACCEPTED.** See the [accepted architecture](ARCHITECTURE.md#p42-f1--gateway-stage-eligibility-and-removal-observation) and [independent acceptance record](REPOSITORY_STATUS.md#p42-f1--independent-technical-acceptance).
+
+The following bullets record the F1 handoff status before F2 acceptance.
+
+- **F2 remains open.** Require the exact Gateway readiness predicate and full adoption, custody and foreground publication evidence. Keep Opening publication and one-shot consumption distinct from page construction, mounting and actual presentation. Historical Operation discovery and late-result disposition remain limited. A presentation receipt and automatic replay remain unauthorized.
+- **P4.3 remains unstarted and unaccepted.**
+- **Application Exit remains `PENDING / UNRESOLVED`.** Worker termination, delivery, callback settlement, responsibility release and final exit readiness require separate evidence.
+
+## P4.2 F2 — accepted with explicit limitations
+
+F2 implementation, the two-module regression and independent technical review are complete. See the [accepted scope](ARCHITECTURE.md#p42-f2--gateway-disposition-readiness-and-opening) and [acceptance record](REPOSITORY_STATUS.md#p42-f2--independent-technical-acceptance).
+
+- **F1** remains `ACCEPTED`. The original Operation retains the disposition evidence. ADOPT confirmation, Gateway readiness, Opening consumption and actual presentation have distinct evidence requirements.
+- **D3** remains `UNRESOLVED`. The existing P4.1 Close path can omit an ADOPTed Session without a foreground binding. Its retained evidence does not authorize automatic Close or transfer.
+The P4.3 status below records the earlier F2 handoff. See the subsequent P4.3 acceptance entry.
+
+- **P4.3** remains `NOT STARTED`. This entry records status only. Scope and implementation authority require a separate decision.
+- **Application Exit** remains `PENDING / UNRESOLVED`. Worker termination, callback settlement, delivery and responsibility release still require separate evidence.
+
+## P4.3 — Accepted evidence-only lifecycle observation
+
+P4.3 is `ACCEPTED`. The scope covers component-owned lifecycle evidence, Coordinator lock-counter remediation, and Application assessment with the unconditional exit veto. See the [architecture](ARCHITECTURE.md#p43--component-owned-lifecycle-evidence) and [independent acceptance](REPOSITORY_STATUS.md#p43--final-independent-technical-acceptance).
+
+F1 remains `ACCEPTED`. F2 remains `ACCEPT WITH EXPLICIT LIMITATIONS`. D3 remains `UNRESOLVED`. Executor and Provider termination, destination and presentation receipt, and formal responsibility release remain unresolved. Application Exit remains `PENDING / UNRESOLVED`. P4.4 remains `NOT STARTED`. Reference provenance remains `PROVENANCE-UNRESOLVED`.
+
+## P4.4-A — D3 Claim lifetime and exact Session disposition
+
+P4.4-A is `ACCEPT WITH EXPLICIT LIMITATIONS`. The approved D3-AUTH-01 path now covers the original invocation from Claim installation through return or unwind and preserves the existing P4.1 physical Close boundary. The P4.3 entry above records the earlier handoff state. [Accepted contract](ARCHITECTURE.md#p44-a--d3-auth-01-claim-lifetime) · [Independent re-acceptance](REPOSITORY_STATUS.md#p44-a--final-independent-re-acceptance)
+
+Outstanding work includes unpublished Session liabilities outside the approved path, formal CreationAttempt responsibility release, Executor and Provider termination, and destination and presentation receipt. Abandoned invocations have no successor authority or automatic recovery path. General historical Session takeover remains outside this scope. Application Exit remains `PENDING / UNRESOLVED` with its `UNCONDITIONAL` veto. P4.5 remains `NOT STARTED`. Reference provenance remains `PROVENANCE-UNRESOLVED`.
+
+## P4.6-A — Accepted responsibility evidence
+
+P4.6-A is `ACCEPT WITH EXPLICIT LIMITATIONS`. The independent compatibility run passed all 398 cases. The [technical acceptance record](REPOSITORY_STATUS.md#p46-a--final-independent-technical-acceptance) records the A2 coverage limitation and the accepted evidence scope.
+
+Relay scope remains `OPEN` after ordinary Coordinator Close for previously admitted Tasks. P4.6-B, including final local scope closure and validation of closure evidence, remains `DEFERRED`. OD-6 remains `DIRECTION APPROVED ONLY` and D3 remains `PARTIALLY CLOSED`. Application Exit remains `PENDING / UNRESOLVED` with its `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.6-B — Accepted local relay seal and closure evidence
+
+P4.6-B is `ACCEPTED`. The preceding P4.6-A entry records the earlier deferral. P4.6-A remains `ACCEPT WITH EXPLICIT LIMITATIONS`. The Owner-ratified scope covers trusted local seal issuance, relay admission and incumbent continuation, and owner-local closure evidence. Independent re-acceptance passed 20 of 20 targeted cases and 418 of 418 compatibility cases. [Accepted contract](ARCHITECTURE.md#p46-b--accepted-local-relay-seal-and-closure-evidence) · [Independent re-acceptance](REPOSITORY_STATUS.md#p46-b--final-independent-re-acceptance)
+
+No production seal trigger exists. Production Relay remains `OPEN`. Production responsibility closure, Executor and Provider termination, destination and presentation receipts, and formal responsibility release remain outstanding. OD-1 through OD-7 remain in force. OD-6 remains `DIRECTION APPROVED ONLY` and D3 remains `PARTIALLY CLOSED`. Application Exit remains `PENDING / UNRESOLVED` under its `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.7 — Warmup historical responsibility accepted with limitations
+
+P4.7 is **ACCEPT WITH EXPLICIT LIMITATIONS**. The scope covers retained exact Jobs across replacement, startup-failure evidence, and Application observation. Final independent re-acceptance passed 19 focused cases and all 437 compatibility cases. A separate repeat validation confirmed the same candidate. Process-lifetime retention grows linearly with admissions. Retirement and formal release remain outstanding. [Acceptance record](REPOSITORY_STATUS.md#p47--final-independent-acceptance)
+
+Production Relay remains `OPEN` and Application Exit remains `PENDING / UNRESOLVED` under its unconditional veto.
+
+## P4.8 — Scheduler occurrence attribution accepted with limitations
+
+P4.8 is **ACCEPT WITH EXPLICIT LIMITATIONS**. Acceptance covers Scheduler-owned Admission records, exact reference retention, localized and unresolved occurrence attribution, and direct, empty, and partial extraction with caller-list detachment. Historical discovery beyond the Scheduler lifetime remains unresolved. [Acceptance record](REPOSITORY_STATUS.md#p48--final-independent-re-acceptance)
+
+P4.9 is `NOT STARTED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED` and OD-6 remains `DIRECTION APPROVED ONLY`.
+
+## P4.9 — Local Scheduler history custody accepted with limitations
+
+P4.9 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.9 status recorded at the P4.8 milestone above. The accepted scope is the ActiveRuntimeSlot retirement-generation record, the exact bound Session / CreationAttempt record, and independent Scheduler receipts. Discovery is in-process and read-only. Coverage gaps and conflicting evidence remain visible. Durable and global discovery, lifecycle disposition, and formal responsibility release remain outside the accepted scope. [Acceptance record](REPOSITORY_STATUS.md#p49--final-independent-re-acceptance)
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED` and OD-6 remains `DIRECTION APPROVED ONLY`. This archival starts no subsequent phase.
+
+## P4.10 — Worker thread termination evidence accepted with limitations
+
+P4.10 is **ACCEPT WITH EXPLICIT LIMITATIONS**. Gateway and Coordinator can confirm termination of an exact registered Worker after verified startup, unlocked liveness sampling, and identity revalidation. Worker coverage completeness and Executor termination remain `UNKNOWN`. [Independent acceptance](REPOSITORY_STATUS.md#p410--final-independent-acceptance)
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED` and OD-6 remains `DIRECTION APPROVED ONLY`. This archival starts no subsequent phase.
+
+## P4.11 — Executor evidence review accepted with limitations
+
+P4.11 is **ACCEPT WITH EXPLICIT LIMITATIONS**. The Owner accepted two separate findings for Gateway and Coordinator. Worker Coverage remains `UNKNOWN`. Executor Termination remains `UNKNOWN`. Any facility change requires separate assessment and authorization. [Owner decisions](REPOSITORY_STATUS.md#p411--owner-decisions-on-worker-coverage-and-executor-termination)
+
+P4.12 is `NOT STARTED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED` and OD-6 remains `DIRECTION APPROVED ONLY`.
+
+## P4.12 — Local Provider evidence accepted with limitations
+
+P4.12 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.12 status recorded at the P4.11 milestone. Warmup and player input now retain per-call local request and connection evidence, including distinct close failures for a shared exception instance. [Independent re-acceptance and preservation limitation](REPOSITORY_STATUS.md#p412--final-independent-re-acceptance)
+
+Service ownership, server execution, Provider termination, Worker Coverage and Executor Termination each remain `UNKNOWN`. P4.13 is `NOT STARTED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED` and OD-6 remains `DIRECTION APPROVED ONLY`.
+
+## P4.13 — Page delivery accepted with limitations
+
+P4.13 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.13 status at the P4.12 milestone. The accepted endpoint covers per-item Opening and player output delivery to the same content-ready, mounted and selected page. Actual presentation and user acknowledgement remain independently `UNKNOWN`. [Independent results, baseline failures and limits](REPOSITORY_STATUS.md#p413--final-independent-re-acceptance)
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.14 is `NOT STARTED`.
+
+## P4.14 — Original player request reconciliation
+
+P4.14 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.14 planning status recorded at P4.13. The accepted scope covers original request admission, Event and output evidence reconciliation, including P414-F01 isolation of independent publications sharing a request number. [Acceptance record](REPOSITORY_STATUS.md#p414--final-independent-re-acceptance)
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.15 is `NOT STARTED`.
+
+## P4.15 — Cross-component responsibility diagnostics
+
+P4.15 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.15 planning status recorded at P4.14. The [accepted scope](REPOSITORY_STATUS.md#p415--final-independent-re-acceptance) covers read-only accounting from existing roots and selective revalidation, including P415-F01. Global discovery, formal release and exit qualification remain unresolved.
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.16 is `NOT STARTED`.
+
+## P4.16 — Local responsibility root coverage
+
+P4.16 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.16 planning status recorded at P4.15. The [accepted scope](REPOSITORY_STATUS.md#p416--final-independent-acceptance) covers read-only discovery of Slot retirement history already held through verified local roots. Global discovery, durable custody, formal release and exit qualification remain unresolved.
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.17 is `NOT STARTED`.
+
+## P4.17 — CreationAttempt applicability diagnostics
+
+P4.17 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.17 planning status recorded at P4.16. The [accepted scope](REPOSITORY_STATUS.md#p417--final-independent-acceptance) covers original Gateway Owner diagnostics for P01 and GC-2A, including P417-F01. Original cancellation attribution remains `UNKNOWN`. Formal conclusions and responsibility release remain outside this scope.
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.18 is `NOT STARTED`.
+
+## P4.18 — OD-5 stranded obligations
+
+P4.18 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.18 planning status recorded at P4.17. The [accepted diagnostics](REPOSITORY_STATUS.md#p418--final-independent-re-acceptance) distinguish blocked paths from blocked obligations across six OD-5 scenarios. P418-F01 is closed. Disposition of stranded obligations remains outside this scope.
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.19 is `NOT STARTED`.
+
 ## Anchor desktop MVP — deferred work ledger (planning only)
 
 This is the existing roadmap's task record for capabilities deliberately outside the first runnable CW + CWUI desktop MVP. All entries below are **OPEN / DEFERRED**, not implemented or accepted by this inventory. Their IDs are unique within this roadmap; completing the MVP does not close them. World selection, player input/dialogue, supported door/passage adjudication, authorized Presentation, and local save/restore remain MVP work and are not deferred here.

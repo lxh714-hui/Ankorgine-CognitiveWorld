@@ -85,10 +85,13 @@ class ColdRuntimeFactory:
             raise PermissionError("saved Memory revision lineage is not bound to the Timeline")
         lineage._require_issued()
         fence = RuntimeWriteFence(session_id=str(uuid4()))
+        from .creation_custody import retain_creation_resource, creation_resource_effect
+        retain_creation_resource("fence", fence)
         fence.seal_staged_only()
         memory = MemoryStore.from_isolated_snapshot(
             bundle.cognition.memory_store.get_all_memories(), revision_lineage=lineage,
         )
+        retain_creation_resource("memory_store", memory)
         lineage.validate_records(memory.get_all_memories())
         fork = saved.fork_manifest
         inputs = RuntimeAssemblyInputs(
@@ -100,6 +103,7 @@ class ColdRuntimeFactory:
             bundle.simulation_tick, dependencies, bundle.behavior_feedback,
             bundle.behavior_feedback_status, lineage,
         )
+        retain_creation_resource("stage_inputs", inputs)
         runtime = assembler.assemble(inputs)
         if runtime.memory_revision_lineage is None:
             runtime.memory_revision_lineage = lineage
@@ -110,7 +114,10 @@ class ColdRuntimeFactory:
             saved.expected_agents, trust, codec, event_history_resolver, lineage,
             fence.restore_generation, _COLD_STAGE_SEAL,
         )
+        from .creation_custody import retain_creation_resource
+        retain_creation_resource("stage", stage)
         ColdRuntimeFactory.validate(stage, activated=False)
+        creation_resource_effect("stage", "validated", (runtime, fence.restore_generation, history.timeline_id))
         return stage
 
     @staticmethod
@@ -193,23 +200,40 @@ class ColdRuntimePublisher:
         with self._lock:
             if self._published:
                 raise RuntimeError("cold publisher has already published a Runtime")
+            if type(stage) is ColdStagedRuntime:
+                stage.runtime.write_fence._reject_nested_activation()
             ColdRuntimeFactory.validate(stage, activated=False)
             slot = None
+            cleanup_owner = None
 
             def publish() -> None:
-                nonlocal slot
+                nonlocal slot, cleanup_owner
+                # Only this fence-admitted activation owns its startup cleanup.
+                # A stale contender never enters this callback.
+                cleanup_owner = stage.runtime.write_fence._activation_owner
                 stage.runtime.start()
+                from .creation_custody import creation_resource_effect
+                creation_resource_effect("runtime", "activation_start_returned",
+                                         (stage, stage.runtime.write_fence.restore_generation))
                 ColdRuntimeFactory.validate(stage, activated=True)
                 slot = ActiveRuntimeSlot(stage.runtime)
 
             try:
-                with stage.runtime.context.agent_registry.snapshot_scope():
+                # Match checkpoint's Fence -> Registry order, including stale
+                # publishers whose candidate has already become active.
+                with stage.runtime.write_fence._lock, \
+                        stage.runtime.context.agent_registry.snapshot_scope():
                     stage.runtime.write_fence._activate_staged_and_publish(
                         _RESTORE_COORDINATOR_AUTHORITY, publish,
                         validate=lambda: ColdRuntimeFactory.validate(stage, activated=False),
                     )
-            except BaseException:
-                stage.runtime.stop()
+            except BaseException as error:
+                from .creation_custody import record_creation_failure, creation_disposal_evidence
+                record_creation_failure(error)
+                if (cleanup_owner is not None and slot is None
+                        and stage.runtime.write_fence._failed_activation_owner is cleanup_owner):
+                    with creation_disposal_evidence("runtime", stage.runtime, "stop"):
+                        stage.runtime.stop()
                 raise
             if slot is None:
                 raise RuntimeError("cold Runtime publication did not yield an active slot")

@@ -106,6 +106,12 @@ class _Candidates:
 
 
 class _Scores:
+    def decision_descriptor(self):
+        return {'schema_id': 'test-social-scores', 'schema_version': 1,
+                'configuration': {'speaker': 'npc-a', 'selected_score': 1.0,
+                    'other_score': 0.0, 'belief_cue': 'light is on',
+                    'revised_candidate': 'b-follow', 'initial_candidate': 'b-hold'}}
+
     def evaluate(self, situation, candidates):
         scores = {}
         if situation.owner_id == "npc-a":
@@ -126,6 +132,9 @@ class _Scores:
 
 
 class _NoReview:
+    def decision_descriptor(self):
+        return {'schema_id': 'test-social-no-review', 'schema_version': 1, 'configuration': {}}
+
     def should_review(self, situation, evaluations):
         return False
 
@@ -133,6 +142,8 @@ class _NoReview:
 def _world(*, communication: bool, trust=None, shared_memory_store=None,
            timeline_id="social-timeline", structured_claim=False,
            complete_environment=False):
+    from cognitive_world.core.persistence import HmacPersistenceTrust
+    trust = trust or HmacPersistenceTrust(b'explicit-social-fixture-selection-trust')
     world = WorldState()
     if complete_environment:
         world.load_environment_snapshot({"room": {"light_on": False}})
@@ -231,8 +242,9 @@ def test_npc_autonomously_selects_speech_recipient_consumes_and_revises_then_cha
     assert delivery.sender_id == "npc-a" and delivery.recipient_id == "npc-b"
     assert social_a.event_committed and social_a.event_id == delivery.event_id
     assert social_b.execution.proposal.metadata["selected_candidate_id"] == "b-follow"
+    from cognitive_world.cognition.action_expectation_source import proposal_trace
     communication_trace = next(
-        item for item in social_a.execution.proposal.metadata["decision_trace"]
+        item for item in proposal_trace(social_a.execution.proposal)
         if item["candidate_id"] == social_a.execution.proposal.metadata["selected_candidate_id"]
     )
     assert communication_trace["score"] == 0.99

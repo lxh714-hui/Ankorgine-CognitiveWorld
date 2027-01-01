@@ -52,6 +52,10 @@ class AutonomousInspectionService:
                 or simulation_tick is None or not simulation_tick.is_clock_issued()
                 or simulation_tick.tick != p.simulation_clock.current_time):
             raise PermissionError("inspection assembly/owner/time mismatch")
+        from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
+        if (type(p.action_expectations) is not ActionExpectationIssuer
+                or turn.action_expectation_issuer is not p.action_expectations):
+            return self._defer(owner, 'selection_authority_unavailable')
         key = (id(permit), owner)
         if key in self._turns:
             return self._defer(owner, "turn_budget_exhausted")
@@ -89,8 +93,12 @@ class AutonomousInspectionService:
                     raise PermissionError("candidate has no exact consumed target/source")
                 by_id[candidate.candidate_id] = pair
             # Reuse all existing scoring, review, context and candidate budget validation.
-            proposal = decision.propose_from_candidates(context, candidates)
-            trace = proposal.metadata.get("decision_trace", ())
+            from cognitive_world.cognition.action_expectation import selection_scope
+            with selection_scope(turn.action_expectation_issuer):
+                proposal = decision.propose_from_candidates(context, candidates)
+            from cognitive_world.cognition.action_expectation_source import proposal_trace, require_current_selection
+            require_current_selection(proposal, issuer=p.action_expectations)
+            trace = proposal_trace(proposal, require_current=True)
             scores = [item["score"] for item in trace]
             if len(scores) != len(candidates) or any(type(s) not in (int, float) or not math.isfinite(s) for s in scores):
                 raise ValueError("invalid reviewed inspection scores")
@@ -116,6 +124,8 @@ class AutonomousInspectionService:
         if entry is None or entry[0] is not proposal or agent.agent_id != proposal.agent_id:
             raise PermissionError("not an exact locally selected inspection proposal")
         original, encoded, pair, permit, timeline, tick, generation, event = entry
+        from cognitive_world.cognition.action_expectation_source import require_current_selection
+        require_current_selection(proposal, issuer=p.action_expectations)
         p.write_fence.require_candidate_origin(permit)
         p.write_fence.require_current_permit(permit)
         if (self._codec.dumps(_snapshot(proposal)) != encoded or p.event_history.timeline_id != timeline
@@ -134,6 +144,9 @@ class AutonomousInspectionService:
         try:
             event = authority.create_event(proposal.agent_id, proposal.target_refs[0][7:],
                                            event_id="event:autonomous-inspect:" + proposal.proposal_id)
+            require_current_selection(proposal, issuer=p.action_expectations)
+            if self._codec.dumps(_snapshot(proposal)) != encoded:
+                raise PermissionError('inspection selection changed during authorization')
         except PermissionError:
             result = InspectionResult("rejected", "host_authorization_declined", proposal)
             self._outcomes[id(proposal)] = result

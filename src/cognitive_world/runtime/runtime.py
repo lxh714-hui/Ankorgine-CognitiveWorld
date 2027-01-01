@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import InitVar, dataclass, field, replace
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from inspect import Parameter, signature
 from typing import Callable, Protocol, TYPE_CHECKING
 
 from cognitive_world.runtime.context import RuntimeContext, _PlayerSessionAdmission
-from cognitive_world.runtime.scheduler import EventScheduler, ScheduledEvent
+from cognitive_world.runtime.scheduler import (
+    EventScheduler, ScheduledEvent, _Batch, _Invocation, _consume_batch,
+)
 from cognitive_world.runtime.snapshot import RuntimeSnapshot
 from cognitive_world.safety.governance import SafetyReadiness
 from cognitive_world.runtime.write_fence import RuntimeWriteFence
@@ -258,7 +260,8 @@ class SimulationRuntime:
                 and type(self.agent_action_loop) is AgentActionLoop):
             from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
             issuer = ActionExpectationIssuer(context=self.context, fence=self.write_fence,
-                trust=self.event_processor.persistence_trust, context_provider=self.cognition_context_provider)
+                trust=self.event_processor.persistence_trust, context_provider=self.cognition_context_provider,
+                processor=self.event_processor)
             self.event_processor.action_expectations = issuer
             self.agent_action_loop.action_resolution_flow.action_expectations = issuer
             self.agent_action_loop.agent_turn.action_expectation_issuer = issuer
@@ -534,10 +537,13 @@ class SimulationRuntime:
         if self.context.event_history.requires_recovery() or self.write_fence.recovery_required:
             self.stop()
             raise RuntimeError("Runtime requires explicit recovery before another tick")
-        with self.write_fence.operation():
-            return self._step_in_generation()
+        with self.write_fence.operation() as permit, ExitStack() as batches:
+            invocation = _Invocation(permit.session_id, permit.restore_generation)
+            return self._step_in_generation(batches, invocation)
 
-    def _step_in_generation(self) -> tuple[object, ...]:
+    def _step_in_generation(
+        self, batches: ExitStack, invocation: _Invocation,
+    ) -> tuple[object, ...]:
         """Advance one tick and immediately apply each confirmed Agent Event.
 
         Per-Agent failures are isolated. A processor state requiring recovery
@@ -551,7 +557,12 @@ class SimulationRuntime:
         scheduler = self.context.scheduler
         if scheduler is None:
             raise RuntimeError("RuntimeContext must provide an EventScheduler")
-        due_events = scheduler.get_due_events(current_time)
+        event_batch = batches.enter_context(
+            _consume_batch(scheduler._extract(current_time, invocation))
+        )
+        due_events = () if event_batch is None else tuple(
+            item.admission.scheduled for item in event_batch.items
+        )
         if (
             isinstance(self.maximum_agent_actions_this_step, bool)
             or not isinstance(self.maximum_agent_actions_this_step, int)
@@ -569,17 +580,19 @@ class SimulationRuntime:
         self.last_content_expansion_results = ()
         if self.event_processor is not None:
             self._bind_processor_dependencies()
-            for item in due_events:
+            for index, item in enumerate(due_events):
                 if committed_events >= self.maximum_events_this_step:
+                    event_batch.update(index, disposition="EVENT_BUDGET_EXHAUSTED")
                     scheduled_records.append(ScheduledEventRuntimeRecord(
                         item.event.id, False, "event_budget_exhausted"
                     ))
                     continue
                 try:
-                    dispatch_results.append(self._dispatch_event(item))
+                    dispatch_results.append(self._dispatch_batch_event(event_batch, index, item))
                     committed_events += 1
                     scheduled_records.append(ScheduledEventRuntimeRecord(item.event.id, True))
                 except Exception as error:
+                    event_batch.note_pipeline_failure(index, error)
                     scheduled_records.append(ScheduledEventRuntimeRecord(
                         item.event.id, False, type(error).__name__
                     ))
@@ -592,6 +605,11 @@ class SimulationRuntime:
                         return tuple(dispatch_results)
         else:
             dispatch_results.extend(due_events)
+            for index, item in enumerate(due_events):
+                event_batch.update(
+                    index, disposition="HANDOFF", handoff="NO_PROCESSOR",
+                    downstream_event=item.event,
+                )
             scheduled_records.extend(
                 ScheduledEventRuntimeRecord(item.event.id, False, "no_event_processor")
                 for item in due_events
@@ -616,27 +634,49 @@ class SimulationRuntime:
 
             self._bind_cross_agent_goal_projection(current_time)
 
-            due_agent_ids = tuple(sorted(set(agent_scheduler.get_due_agents(current_time))))
-            for agent_index, agent_id in enumerate(due_agent_ids):
+            agent_batch = batches.enter_context(
+                _consume_batch(agent_scheduler._extract(current_time, invocation))
+            )
+            selected: dict[str, int] = {}
+            if agent_batch is not None:
+                for index, item in enumerate(agent_batch.items):
+                    agent_id = item.admission.scheduled[1]
+                    if agent_id in selected:
+                        original = agent_batch.items[selected[agent_id]].admission
+                        agent_batch.update(
+                            index, disposition="COALESCED", selected_occurrence=original.occurrence,
+                        )
+                    else:
+                        selected[agent_id] = index
+            for agent_index, agent_id in enumerate(sorted(selected)):
+                occurrence_index = selected[agent_id]
                 if agent_index >= self.maximum_agent_actions_this_step:
+                    agent_batch.update(occurrence_index, disposition="AGENT_BUDGET_EXHAUSTED")
                     turn_records.append(AgentRuntimeTurnRecord(
                         agent_id, failure_type="agent_action_budget_exhausted"
                     ))
                     continue
                 if committed_events >= self.maximum_events_this_step:
+                    agent_batch.update(occurrence_index, disposition="EVENT_BUDGET_EXHAUSTED")
                     turn_records.append(AgentRuntimeTurnRecord(
                         agent_id, failure_type="event_budget_exhausted"
                     ))
                     continue
-                agent = agent_registry.get(agent_id)
+                try:
+                    agent = agent_registry.get(agent_id)
+                    if agent is not None:
+                        action_flow = getattr(self.agent_action_loop, "action_resolution_flow", None)
+                        if action_flow is not None and hasattr(action_flow, "world_state"):
+                            action_flow.world_state = self.context.world_state
+                except BaseException as error:
+                    agent_batch.note_pipeline_failure(occurrence_index, error)
+                    raise
                 if agent is None:
+                    agent_batch.update(occurrence_index, disposition="MISSING_AGENT")
                     turn_records.append(AgentRuntimeTurnRecord(
                         agent_id, failure_type="LookupError"
                     ))
                     continue
-                action_flow = getattr(self.agent_action_loop, "action_resolution_flow", None)
-                if action_flow is not None and hasattr(action_flow, "world_state"):
-                    action_flow.world_state = self.context.world_state
                 try:
                     cognition_context = self.cognition_context_provider(agent)
                     observations = tuple(
@@ -745,9 +785,10 @@ class SimulationRuntime:
                                 and isinstance(self.agent_action_loop, AgentActionLoop)
                                 and accepts_npc_dialogue):
                             run_options["npc_dialogue_service"] = self.npc_dialogue_service
-                        execution = run_result(
-                            agent, cognition_context, turn_decision, **run_options
-                        )
+                        with agent_batch.effect(occurrence_index, "AGENT_TURN", agent):
+                            execution = run_result(
+                                agent, cognition_context, turn_decision, **run_options
+                            )
                         event = execution.event
                         communication = execution.communication_result
                     else:
@@ -757,19 +798,18 @@ class SimulationRuntime:
                             or parameter.kind is Parameter.VAR_KEYWORD
                             for parameter in parameters
                         )
-                        event = (
-                            self.agent_action_loop.run_turn(
-                                agent, cognition_context, turn_decision,
-                                simulation_tick=self.context.clock.capture(),
-                            )
-                            if accepts_tick
-                            else self.agent_action_loop.run_turn(
-                                agent, cognition_context, turn_decision
-                            )
+                        turn_options = (
+                            {"simulation_tick": self.context.clock.capture()} if accepts_tick else {}
                         )
+                        with agent_batch.effect(occurrence_index, "AGENT_TURN", agent):
+                            event = self.agent_action_loop.run_turn(
+                                agent, cognition_context, turn_decision, **turn_options
+                            )
                         execution = None
                         communication = None
 
+                    if event is not None:
+                        agent_batch.update(occurrence_index, downstream_event=event)
                     event_tree_snapshot = None
                     event_tree_failure_type = None
                     scheduler_findings = ()
@@ -822,9 +862,15 @@ class SimulationRuntime:
                         committed_event = self.context.event_history.get_event(communication.event_id)
                         if committed_event is None:
                             raise RuntimeError("committed NPC dialogue Event disappeared from EventHistory")
+                        agent_batch.update(
+                            occurrence_index, downstream_event=committed_event,
+                            handoff="DIALOGUE_RESULT",
+                        )
+                        self._observe_batch_event(agent_batch, occurrence_index, committed_event)
                         dispatch_results.append(committed_event)
                     elif event is not None:
                         if self.event_processor is None:
+                            agent_batch.update(occurrence_index, handoff="NO_PROCESSOR")
                             dispatch_results.append(event)
                         else:
                             try:
@@ -833,7 +879,9 @@ class SimulationRuntime:
                                 # fence lock used by snapshot_scope().
                                 with self.write_fence.commit_scope():
                                     try:
-                                        dispatch_results.append(self._dispatch_event(event))
+                                        dispatch_results.append(
+                                            self._dispatch_batch_event(agent_batch, occurrence_index, event)
+                                        )
                                     except Exception:
                                         # dispatch_with_evidence can fail after
                                         # EventHistory append (for example,
@@ -851,6 +899,7 @@ class SimulationRuntime:
                                         agent_id, execution, observations, current_time, event
                                     )
                             except Exception as error:
+                                agent_batch.note_pipeline_failure(occurrence_index, error)
                                 failure_type = type(error).__name__
                                 if self._requires_event_recovery(event.id):
                                     turn_records.append(AgentRuntimeTurnRecord(
@@ -875,6 +924,7 @@ class SimulationRuntime:
                         scheduler_findings, scheduler_failure_type,
                     ))
                 except Exception as error:
+                    agent_batch.note_pipeline_failure(occurrence_index, error)
                     turn_records.append(AgentRuntimeTurnRecord(
                         agent_id, failure_type=type(error).__name__
                     ))
@@ -892,6 +942,52 @@ class SimulationRuntime:
                 tuple(content_findings), simulation_tick=current_time
             )
         return tuple(dispatch_results)
+
+    def _dispatch_batch_event(
+        self, batch: _Batch, index: int, target: ScheduledEvent | Event,
+    ) -> object:
+        event = target.event if isinstance(target, ScheduledEvent) else target
+        batch.update(index, downstream_event=event)
+        try:
+            with batch.effect(index, "EVENT_DISPATCH", target):
+                result = self._dispatch_event(target)
+        except BaseException:
+            self._observe_batch_event(batch, index, event, during_unwind=True)
+            raise
+        else:
+            self._observe_batch_event(batch, index, event)
+            return result
+
+    def _observe_batch_event(
+        self, batch: _Batch, index: int, event: Event, *, during_unwind: bool = False,
+    ) -> None:
+        """Observe canonical presence and delivery separately from dispatch.
+
+        Presence can predate this occurrence. It establishes neither a new
+        write by this occurrence nor receipt at a destination.
+        """
+        try:
+            from cognitive_world.event.history import EventProcessingStatus
+
+            history = self.context.event_history
+            canonical = history.get_event(event.id)
+            evidence = history.get_processing_evidence(event.id)
+            if (
+                canonical is not None
+                and canonical == event
+                and evidence is not None
+                and evidence.has_trusted_source(event)
+            ):
+                batch.update(index, canonical_commitment="PRESENT")
+                status = history.get_processing_status(event.id)
+                if status is EventProcessingStatus.COMPLETE:
+                    batch.update(index, delivery="OBSERVATIONS_COMPLETE")
+                elif status is EventProcessingStatus.OBSERVATIONS_PENDING:
+                    batch.update(index, delivery="OBSERVATIONS_PENDING")
+        except BaseException as error:
+            if not during_unwind and not isinstance(error, Exception):
+                raise
+            batch.note_recording_failure(error)
 
     def _record_behavior_failure(self, owner_id, execution, observations, tick, event) -> None:
         """Apply committed failure feedback within the caller's fence commit scope."""
@@ -912,7 +1008,8 @@ class SimulationRuntime:
         if proposal is None:
             raise PermissionError("confirmed failure has no bound proposal")
         selected_id = proposal.metadata.get("selected_candidate_id")
-        selected_trace = next((row for row in proposal.metadata.get("decision_trace", ())
+        from cognitive_world.cognition.action_expectation_source import proposal_trace
+        selected_trace = next((row for row in proposal_trace(proposal)
                                if isinstance(row, dict) and row.get("candidate_id") == selected_id), None)
         selected_sources = () if selected_trace is None else selected_trace.get("source_refs", ())
         if not isinstance(selected_sources, tuple) or any(not isinstance(ref, str) for ref in selected_sources):

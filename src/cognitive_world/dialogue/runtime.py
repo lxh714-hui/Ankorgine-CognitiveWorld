@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+from threading import RLock
 from typing import Protocol
 from uuid import uuid4
 
@@ -132,9 +133,12 @@ class DialogueExpressionProvider(Protocol):
 class DialogueInputHandler(EventHandler):
     """Issue a typed fact that one utterance was delivered to one recipient."""
     def handle(self, event: Event) -> WorldUpdate:
-        return WorldUpdate("facts", "update", {})
+        raise PermissionError('Dialogue handler requires verified Processor context')
 
     def handle_with_world_state(self, event: Event, world_state: object) -> WorldUpdate:
+        from cognitive_world.dialogue.source import require_input_context
+        if require_input_context(event,world_state) not in {'NPC_SELECTED_UTTERANCE','AUTHENTICATED_PLAYER_INPUT'}:
+            raise PermissionError('system notification cannot become speech')
         if not event.has_trusted_source("system") or event.type != "dialogue_input":
             raise PermissionError("dialogue input requires a trusted host event")
         if set(event.metadata) != {"sender_id", "recipient_id", "location_id"}:
@@ -165,6 +169,8 @@ class DialogueInputHandler(EventHandler):
         return WorldUpdate("facts", "update", {})
 
     def observable_facts(self, event: Event, update: WorldUpdate) -> tuple[ObservableFactDraft, ...]:
+        from cognitive_world.dialogue.source import require_input_context
+        require_input_context(event)
         if not event.has_trusted_source("system") or event.type != "dialogue_input":
             raise PermissionError("dialogue facts require a trusted host event")
         change = event.changes[0]
@@ -177,16 +183,47 @@ class DialogueInputHandler(EventHandler):
         ),)
 
 
+class SystemNotificationHandler(EventHandler):
+    """System-origin delivery, never a world Actor's utterance."""
+
+    def handle(self,event):
+        raise PermissionError('notification requires verified Processor context')
+
+    def handle_with_world_state(self,event,world_state):
+        from cognitive_world.dialogue.source import require_input_context
+        if (require_input_context(event,world_state)!='TRUSTED_SYSTEM_DIALOGUE'
+                or event.type!='system_notification'
+                or set(event.metadata)!={'recipient_id','location_id','principal_contract','notification_kind'}
+                or event.metadata['principal_contract']!='SystemDialoguePrincipal/v1'
+                or event.participants!=[event.metadata['recipient_id']]
+                or len(event.changes)!=1 or set(event.changes[0])!={'text'}):
+            raise PermissionError('invalid system notification source or shape')
+        return WorldUpdate('facts','update',{})
+
+    def observable_facts(self,event,update):
+        from cognitive_world.dialogue.source import require_input_context
+        if require_input_context(event)!='TRUSTED_SYSTEM_DIALOGUE':
+            raise PermissionError('notification is not NPC speech')
+        return (ObservableFactDraft('system_notification','system_notification_delivered',
+            event.changes[0]['text'],subject_ref=event.metadata['recipient_id'],
+            location_id=event.metadata['location_id']),)
+
+
 @dataclass
 class DialogueReplyHandler(EventHandler):
     """Record only the occurrence of NPC speech, not the truth of its claims."""
 
     history: EventHistory
+    processor: object | None = field(default=None, repr=False, kw_only=True)
     _selected_replies: dict[str, tuple[object, ...]] = field(default_factory=dict, repr=False)
     _request_results: dict[str, tuple[str, DialogueResult]] = field(default_factory=dict, repr=False)
+    _input_requests: dict = field(default_factory=dict, repr=False)
+    _input_lock: object = field(default_factory=RLock, repr=False)
 
     def bind_selected_reply(self, event: Event, proposal: ActionProposal) -> None:
         """Bind a host-selected NPC decision to the exact reply Event snapshot."""
+        from cognitive_world.cognition.action_expectation_source import require_current_selection
+        require_current_selection(proposal, issuer=getattr(self.processor, 'action_expectations', None))
         if (
             not isinstance(event, Event)
             or not event.has_trusted_source("system")
@@ -197,7 +234,7 @@ class DialogueReplyHandler(EventHandler):
             or event.metadata.get("inbound_event_id") not in proposal.reasoning_refs
         ):
             raise PermissionError("reply is not bound to the selected NPC decision")
-        self._selected_replies[event.id] = event._source_snapshot()
+        self._selected_replies[event.id] = (event._source_snapshot(), proposal)
 
     def handle(self, event: Event) -> WorldUpdate:
         return WorldUpdate("facts", "update", {})
@@ -209,8 +246,11 @@ class DialogueReplyHandler(EventHandler):
             raise PermissionError("reply metadata schema is invalid")
         if not isinstance(event.metadata["decision_candidate_id"], str) or not event.metadata["decision_candidate_id"]:
             raise PermissionError("reply lacks its selected decision candidate reference")
-        if self._selected_replies.get(event.id) != event._source_snapshot():
+        selected = self._selected_replies.get(event.id)
+        if selected is None or selected[0] != event._source_snapshot():
             raise PermissionError("reply Event lacks an intact selected-decision binding")
+        from cognitive_world.cognition.action_expectation_source import require_current_selection
+        require_current_selection(selected[1], issuer=getattr(self.processor, 'action_expectations', None))
         if len(event.changes) != 1 or not isinstance(event.changes[0], dict) or set(event.changes[0]) != {"utterance"}:
             raise PermissionError("reply must contain one bounded utterance")
         utterance = event.changes[0]["utterance"]
@@ -329,11 +369,12 @@ class PlayerDialogueService:
         self.processor.register_handler("dialogue_input", DialogueInputHandler())
         existing_reply_handler = self.processor._handlers.get("dialogue_reply")
         if existing_reply_handler is None:
-            self.reply_handler = DialogueReplyHandler(context.event_history)
+            self.reply_handler = DialogueReplyHandler(context.event_history, processor=processor)
             self.processor.register_handler("dialogue_reply", self.reply_handler)
         elif (
             isinstance(existing_reply_handler, DialogueReplyHandler)
             and existing_reply_handler.history is context.event_history
+            and existing_reply_handler.processor is processor
         ):
             self.reply_handler = existing_reply_handler
         else:
@@ -410,7 +451,9 @@ class PlayerDialogueService:
                 "location_id": sender_location,
             },
         )
-        evidence = self.processor.dispatch_with_evidence(event)
+        from cognitive_world.dialogue.source import player_input, _PLAYER_INPUT_ISSUANCE
+        with player_input(self,request,fingerprint,event,authority=_PLAYER_INPUT_ISSUANCE):
+            evidence = self.processor.dispatch_with_evidence(event)
         observation_id = f"observation:{event.id}:{receiver.agent_id}:observable:{event.id}:0"
         observation = next((item for item in observations.get_by_observer(receiver.agent_id)
                             if item.observation_id == observation_id and item.source_event_id == event.id), None)
@@ -653,9 +696,13 @@ class PlayerDialogueService:
                     interpretation is None or interpretation.possible_action_request is None
                 ):
                     raise PermissionError("acceptance requires an interpreted request candidate")
-            proposal = self.decision.propose_from_candidates(
-                decision_context, tuple(item.action for item in offered)
-            )
+            from cognitive_world.cognition.action_expectation import selection_scope
+            from cognitive_world.cognition.action_expectation_source import require_current_selection
+            with selection_scope(self.processor.action_expectations):
+                proposal = self.decision.propose_from_candidates(
+                    decision_context, tuple(item.action for item in offered)
+                )
+            require_current_selection(proposal, issuer=self.processor.action_expectations)
             selected = next(
                 item for item in offered
                 if item.action.candidate_id == proposal.metadata["selected_candidate_id"]

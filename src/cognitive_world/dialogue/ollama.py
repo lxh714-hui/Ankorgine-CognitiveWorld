@@ -101,9 +101,177 @@ def _safe_loopback_url(base_url: str) -> tuple[str, int, str, str]:
     return pinned_address, port, endpoint, authority
 
 
+@dataclass(frozen=True)
+class _LocalCallEvidence:
+    origin: tuple
+    sequence: int
+    method: str
+    provider_id: int
+    attempt_id: int | None
+    connection_id: int | None
+    response_id: int | None
+    stages: tuple[tuple[str, str], ...]
+    failures: tuple[tuple[str, int, int], ...]
+    recording_failures: tuple[tuple[str, int, int], ...]
+    late: bool
+    version: int
+    coverage: str
+    provider_ownership: str = "UNKNOWN"
+    server_execution: str = "UNKNOWN"
+    provider_termination: str = "UNKNOWN"
+
+
+class _LocalProviderCall:
+    """One invocation, owned by its original Job or input. No payload in snapshots."""
+
+    def __init__(self, origin, sequence, method, provider, lock, is_late):
+        self.origin, self.sequence, self.method = origin, sequence, method
+        self.provider = provider
+        self._lock = lock
+        self._is_late = is_late
+        self.attempt = self.connection = self.response = None
+        self.stages = dict.fromkeys((
+            "provider", "address", "connection", "request", "response", "status", "read",
+            "response_close", "connection_close",
+        ), "NOT_ENTERED")
+        self.failures = []
+        self.recording_failures = []
+        self.late = False
+        self.version = 0
+
+    def _publish(self, stage, state):
+        self.stages[stage] = state
+
+    def _record(self, stage, state, error=None, resource=None):
+        with self._lock:
+            self.version += 1
+            if resource is not None:
+                setattr(self, stage, resource)
+            # Only the outer provider boundary can repeat an already recorded
+            # failure. Separate effects may raise the very same exception object.
+            propagated = stage == "provider" and any(item[1] is error for item in self.failures)
+            if error is not None and not propagated:
+                self.failures.append((stage, error, error.__traceback__))
+            if self.stages[stage] == "UNKNOWN":
+                return
+            try:
+                self._publish(stage, state)
+            except BaseException as failure:
+                self.recording_failures.append((stage, failure, failure.__traceback__))
+                # A failed publication may have written before raising.
+                self.stages[stage] = "UNKNOWN"
+
+    def run(self, stage, effect):
+        self._record(stage, "ENTERED")
+        try:
+            result = effect()
+        except BaseException as error:
+            self._record(stage, "FAILED", error)
+            raise
+        resource = result if stage in {"connection", "response"} else None
+        self._record(stage, "RETURNED", resource=resource)
+        return result
+
+    def invoke(self, effect):
+        try:
+            return self.run("provider", effect)
+        finally:
+            try:
+                late = self._is_late()
+            except BaseException as failure:
+                with self._lock:
+                    self.version += 1
+                    self.recording_failures.append(("late", failure, failure.__traceback__))
+            else:
+                with self._lock:
+                    self.version += 1
+                    self.late = late
+            self._is_late = None
+
+    def snapshot(self):
+        def identities(entries):
+            return tuple((stage, id(error), id(tb)) for stage, error, tb in entries)
+
+        with self._lock:
+            known = self.attempt is not None and not self.recording_failures
+            if any(self.stages[name] in {"ENTERED", "FAILED", "UNKNOWN"}
+                   for name in ("connection", "response", "response_close", "connection_close")):
+                known = False
+            stages = tuple(self.stages.items())
+            if self.attempt is None:
+                # A custom provider or an unobserved transport is opaque.
+                stages = tuple((name, state if name == "provider" else "UNKNOWN")
+                               for name, state in stages)
+            return _LocalCallEvidence(
+                self.origin, self.sequence, self.method, id(self.provider),
+                id(self.attempt) if self.attempt is not None else None,
+                id(self.connection) if self.connection is not None else None,
+                id(self.response) if self.response is not None else None,
+                stages, identities(self.failures), identities(self.recording_failures),
+                self.late, self.version, "VALID" if known else "UNKNOWN",
+            )
+
+
+def _check_loopback_status(response):
+    if 300 <= response.status < 400:
+        raise PermissionError("Ollama redirects are not accepted")
+    if response.status < 200 or response.status >= 300:
+        raise ConnectionError(f"Ollama returned HTTP {response.status}")
+
+
+def _read_loopback_response(response, maximum_bytes):
+    payload = response.read(maximum_bytes + 1)
+    if len(payload) > maximum_bytes:
+        raise ValueError("Ollama response exceeded the transport bound")
+    return payload
+
+
+def _post_observed(call, base_url, body, timeout_seconds, maximum_bytes):
+    with call._lock:
+        if call.attempt is not None:
+            raise RuntimeError("local call already has an HTTP attempt")
+        call.attempt = object()
+        call.version += 1
+    host, port, path, authority = call.run("address", lambda: _safe_loopback_url(base_url))
+    connection = call.run("connection", lambda: http.client.HTTPConnection(
+        host, port, timeout=timeout_seconds,
+    ))
+    response = None
+    primary = None
+    try:
+        call.run("request", lambda: connection.request(
+            "POST", path, body=body,
+            headers={"Content-Type": "application/json", "Accept": "application/json", "Host": authority},
+        ))
+        response = call.run("response", lambda: connection.getresponse())
+        call.run("status", lambda: _check_loopback_status(response))
+        return call.run("read", lambda: _read_loopback_response(response, maximum_bytes))
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        # Both acquired objects must be closed, even during an existing unwind.
+        close_failure = None
+        if response is not None:
+            try:
+                call.run("response_close", lambda: response.close())
+            except BaseException as error:
+                close_failure = error
+        try:
+            call.run("connection_close", lambda: connection.close())
+        except BaseException as error:
+            if close_failure is None:
+                close_failure = error
+        if primary is None and close_failure is not None:
+            raise close_failure
+
+
 def _post_loopback_json(
     base_url: str, body: bytes, *, timeout_seconds: float, maximum_bytes: int,
+    _call: _LocalProviderCall | None = None,
 ) -> bytes:
+    if _call is not None:
+        return _post_observed(_call, base_url, body, timeout_seconds, maximum_bytes)
     host, port, path, authority = _safe_loopback_url(base_url)
     connection = http.client.HTTPConnection(host, port, timeout=timeout_seconds)
     try:
@@ -112,14 +280,8 @@ def _post_loopback_json(
             headers={"Content-Type": "application/json", "Accept": "application/json", "Host": authority},
         )
         response = connection.getresponse()
-        if 300 <= response.status < 400:
-            raise PermissionError("Ollama redirects are not accepted")
-        if response.status < 200 or response.status >= 300:
-            raise ConnectionError(f"Ollama returned HTTP {response.status}")
-        payload = response.read(maximum_bytes + 1)
-        if len(payload) > maximum_bytes:
-            raise ValueError("Ollama response exceeded the transport bound")
-        return payload
+        _check_loopback_status(response)
+        return _read_loopback_response(response, maximum_bytes)
     finally:
         connection.close()
 

@@ -53,6 +53,9 @@ class EventProcessor:
     persistence_codec: PersistedValueCodec | None = None
     action_expectations: object | None = field(default=None, init=False, repr=False)
     take_policy: object | None = field(default=None, kw_only=True)
+    host_take_service: object | None = field(default=None, init=False, repr=False)
+    system_dialogue_principal: object | None = field(default=None, init=False, repr=False)
+    _dialogue_inputs: dict = field(default_factory=dict, init=False, repr=False)
     write_fence: RuntimeWriteFence | None = None
 
     life_authority: object | None = field(default=None, repr=False, kw_only=True)
@@ -95,6 +98,9 @@ class EventProcessor:
     @contextmanager
     def _write_scope(self, event: Event):
         """Fence Runtime-originated work, while retaining host-side Event dispatch."""
+        from cognitive_world.dialogue.source import INPUT_TYPES, _record
+        if isinstance(event,Event) and event.type in INPUT_TYPES and self.event_history.get_event(event.id) is None:
+            _record(self,event)
         if self.write_fence is None:
             with nullcontext():
                 yield None
@@ -112,14 +118,18 @@ class EventProcessor:
             with self.write_fence.operation() as permit:
                 event._runtime_write_permit = permit
                 with self.write_fence.commit_scope():
-                    yield permit
+                    from cognitive_world.runtime.host_physical import physical_application_scope
+                    with physical_application_scope(self,event):
+                        yield permit
             return
         with self.write_fence.commit_scope() as permit:
             if event._runtime_write_permit is None:
                 event._runtime_write_permit = permit
             else:
                 self.write_fence.require_candidate_origin(event._runtime_write_permit)
-            yield permit
+            from cognitive_world.runtime.host_physical import physical_application_scope
+            with physical_application_scope(self,event):
+                yield permit
 
     def process(
         self,
@@ -139,7 +149,12 @@ class EventProcessor:
         scope = self._write_scope(event)
         with scope:
             try:
-                evidence = self._process_with_evidence(event, world_state, cause_id)
+                from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
+                source_reads = (self.action_expectations.result_validation_scope(event)
+                    if type(self.action_expectations) is ActionExpectationIssuer
+                    and self.event_history.get_event(event.id) is None else nullcontext())
+                with source_reads:
+                    evidence = self._process_with_evidence(event, world_state, cause_id)
                 if event.metadata.get("action_expectation_id") is not None:
                     if self.action_expectations is None:
                         raise PermissionError("required B3 issuer unavailable")
@@ -186,6 +201,20 @@ class EventProcessor:
             raise PermissionError(
                 "persistent Event processing requires an explicitly bound Timeline ID"
             )
+        # Resolve the canonical source while History is quiescent. A context
+        # provider may legitimately read signed history; PREPARING must not make
+        # that read look like an incomplete prior operation. The write scope is
+        # already held, so no world write intervenes before begin_processing.
+        if event.has_trusted_source("resolution") and history.get_event(event.id) is None:
+            from cognitive_world.event.factory import validate_live_resolution_entry
+            if world_state is not self.world_state:
+                raise PermissionError('live action requires the canonical Processor world')
+            validate_live_resolution_entry(event, self.life_authority, self.relationship_authority, processor=self)
+        from cognitive_world.dialogue.source import INPUT_TYPES, validate_input
+        if event.type in INPUT_TYPES and history.get_event(event.id) is None:
+            if world_state is not self.world_state:
+                raise PermissionError('Dialogue requires canonical Processor world')
+            validate_input(self,event)
         is_new = history.begin_processing(event)
         if not is_new:
             evidence = history.get_processing_evidence(event.id)
@@ -210,9 +239,6 @@ class EventProcessor:
                         or world_state is not self.world_state):
                     raise PermissionError("installed container inspection authority required")
                 inspection = self.container_inspection_authority.validate(event)
-            if event.has_trusted_source("resolution"):
-                from cognitive_world.event.factory import validate_live_resolution_entry
-                validate_live_resolution_entry(event, self.life_authority, self.relationship_authority)
             if inspection is not None:
                 # Inspection is read-only and never delegates its write set to a handler.
                 from cognitive_world.observation.container_inspection import fact_drafts as inspection_drafts
@@ -225,8 +251,11 @@ class EventProcessor:
                     raise LookupError(
                         f"No handler registered for event type: {event.type}"
                     ) from None
-                update_request = handler.handle_with_world_state(event, world_state)
-                fact_drafts = handler.observable_facts_with_world_state(event, update_request, world_state)
+                from cognitive_world.dialogue.source import handling_input
+                source_scope = handling_input(self,event) if event.type in INPUT_TYPES else nullcontext()
+                with source_scope:
+                    update_request = handler.handle_with_world_state(event, world_state)
+                    fact_drafts = handler.observable_facts_with_world_state(event, update_request, world_state)
 
             if not isinstance(update_request, WorldUpdate):
                 raise TypeError("EventHandler.handle must return a WorldUpdate")
@@ -238,6 +267,25 @@ class EventProcessor:
                     "EventHandler.observable_facts must return a tuple of "
                     "ObservableFactDraft records"
                 )
+
+            for draft in fact_drafts:
+                if draft.predicate=='system_notification_delivered' or draft.fact_type=='system_notification':
+                    if (event.type!='system_notification' or draft.fact_type!='system_notification'
+                            or draft.predicate!='system_notification_delivered'
+                            or draft.value!=event.changes[0].get('text')
+                            or draft.subject_ref!=event.metadata.get('recipient_id')
+                            or draft.location_id!=event.metadata.get('location_id')):
+                        raise PermissionError('notification fact requires its exact authorized Event')
+                if draft.predicate=='utterance_delivered' and draft.fact_type in {'social_input','social_output'}:
+                    if (event.type not in {'dialogue_input','dialogue_reply'}
+                            or draft.fact_type!=('social_input' if event.type=='dialogue_input' else 'social_output')
+                            or draft.value!=event.changes[0].get('utterance')
+                            or draft.subject_ref!=event.metadata.get('recipient_id')
+                            or draft.location_id!=event.metadata.get('location_id')):
+                        raise PermissionError('speech fact requires its exact authorized Event')
+            if event.type in INPUT_TYPES:
+                from cognitive_world.dialogue.source import validate_input_effects
+                validate_input_effects(event,update_request,fact_drafts)
             if inspection is None and any(draft.fact_type == "container_content" for draft in fact_drafts):
                 raise PermissionError("container facts are issued only by controlled inspection")
             if any(draft.fact_type == "action_result" and draft.predicate in {"door_open_attempt_failed", "interaction_out_of_reach"}

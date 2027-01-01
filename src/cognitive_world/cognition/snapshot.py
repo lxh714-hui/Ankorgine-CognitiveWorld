@@ -66,14 +66,14 @@ def cognitive_snapshot_codec() -> PersistedValueCodec:
     """Build the existing allow-list codec with supported cognition records."""
     from cognitive_world.cognition.action_expectation import ActionExpectationRecord, ActionResultAssociation
     from cognitive_world.cognition.action_expectation_source import (
-        ActionExpectationSourceBinding,NpcSelectedExpectation,PlayerExpectationAbsent,
+        ActionSelectionSourceBindingV2,ActionExpectationSourceBinding,NpcSelectedExpectation,PlayerExpectationAbsent,
     )
     from cognitive_world.memory.social_experience import SocialExperience
     codec = PersistedValueCodec()
     codec.register_type(SocialExperience)
     for value_type in (
         ActionExpectationRecord, ActionResultAssociation,
-        ActionExpectationSourceBinding,NpcSelectedExpectation,PlayerExpectationAbsent,
+        ActionSelectionSourceBindingV2,ActionExpectationSourceBinding,NpcSelectedExpectation,PlayerExpectationAbsent,
         Belief, Goal, GoalResourceDemand, SelfModel, Memory,
         MemoryDecisionProvenance, MemoryDecisionProvenanceV2, Emotion,
         EmotionReaction, EmotionDimensionProfile, EmotionProfile, Personality,
@@ -746,12 +746,12 @@ def _validate_body(
                         EXPECTATION_TYPE, ASSOCIATION_TYPE, ActionExpectationRecord,
                         ActionResultAssociation, validate_structure,
                     )
-                    from cognitive_world.cognition.action_expectation_source import SOURCE_TYPE,ActionExpectationSourceBinding
+                    from cognitive_world.cognition.action_expectation_source import SOURCE_TYPE,SOURCE_CLASSES,ActionExpectationSourceBinding
                     kinds = {EXPECTATION_TYPE: ActionExpectationRecord, ASSOCIATION_TYPE: ActionResultAssociation,
                              SOURCE_TYPE:ActionExpectationSourceBinding}
                     minimum=5 if memory.type==SOURCE_TYPE else 4
                     if (body.schema_version < minimum or memory.type not in kinds
-                            or type(memory.content) is not kinds[memory.type]
+                            or (type(memory.content) not in SOURCE_CLASSES if memory.type==SOURCE_TYPE else type(memory.content) is not kinds[memory.type])
                             or memory.id != memory.content.record_id
                             or memory.owner_id != memory.content.owner_id
                             or memory.source_event != (memory.content.event_id if memory.type==ASSOCIATION_TYPE else "")):

@@ -13,6 +13,7 @@ from cognitive_world.event.history import EventHistory
 from cognitive_world.runtime import (
     AgentScheduler,
     RuntimeContext,
+    ScheduledEvent,
     SimulationClock,
     SimulationRuntime,
 )
@@ -93,6 +94,97 @@ def test_due_agent_is_executed_and_generated_event_sources_are_preserved():
     assert isinstance(decision, FixedDecision)
     assert results == (Event("generated", "test", "t1"),)
     assert context.clock.current_time == 1
+
+
+def test_agent_duplicate_occurrences_link_to_selected_turn_and_preserve_budget_order():
+    loop = RecordingLoop()
+    runtime, context, _ = make_runtime(agent_execute_time=1, loop=loop)
+    scheduler = context.agent_scheduler
+    scheduler.schedule_agent("missing_zzz", 0)
+    scheduler.schedule_agent("agent_001", 0)
+    scheduler.schedule_agent("agent_001", 1)
+    runtime.maximum_agent_actions_this_step = 1
+    generated, = runtime.step()
+    batch, = scheduler.responsibility_evidence().batches
+    budget, selected, duplicate1, duplicate2 = batch.items
+    assert [item.admission.occurrence for item in batch.items] == [1, 2, 0, 3]
+    assert budget.disposition == "AGENT_BUDGET_EXHAUSTED" and not budget.effects
+    assert all(duplicate.disposition == "COALESCED" and duplicate.selected_occurrence == 2
+               and not duplicate.effects for duplicate in (duplicate1, duplicate2))
+    turn, = selected.effects
+    assert turn.stage == "AGENT_TURN" and turn.outcome == "RETURNED"
+    assert turn.target is loop.calls[0][0]
+    assert selected.downstream_event is generated and selected.handoff == "NO_PROCESSOR"
+    assert selected.canonical_commitment == selected.delivery == "UNKNOWN"
+    assert batch.retired and len(loop.calls) == 1
+
+
+def test_agent_missing_and_preparation_failure_do_not_enter_turn(monkeypatch):
+    loop = RecordingLoop()
+    runtime, context, _ = make_runtime(agent_execute_time=1, loop=loop)
+    scheduler = context.agent_scheduler
+    scheduler.schedule_agent("missing", 1)
+    failure = ValueError("cognition setup")
+
+    def fail(_agent):
+        raise failure
+
+    monkeypatch.setattr(runtime, "_bind_cross_agent_goal_projection", lambda _tick: None)
+    runtime.cognition_context_provider = fail
+    assert runtime.step() == ()
+    batch, = scheduler.responsibility_evidence().batches
+    preparation, missing = batch.items
+    assert preparation.disposition == "PREPARATION_FAILED"
+    assert preparation.preparation_failure.error is failure
+    assert missing.disposition == "MISSING_AGENT"
+    assert batch.retired and not preparation.effects and not missing.effects and loop.calls == []
+
+
+def test_agent_turn_return_is_separate_from_child_event_dispatch_failure():
+    loop = RecordingLoop()
+    runtime, context, _ = make_runtime(agent_execute_time=1, loop=loop)
+    failure = ValueError("child dispatch")
+    dispatched = []
+
+    class Processor:
+        def dispatch(self, event):
+            dispatched.append(event)
+            raise failure
+
+    runtime.event_processor = Processor()
+    assert runtime.step() == ()
+    batch, = context.agent_scheduler.responsibility_evidence().batches
+    item, = batch.items
+    turn, child = item.effects
+    assert turn.stage == "AGENT_TURN" and turn.outcome == "RETURNED"
+    assert child.stage == "EVENT_DISPATCH" and child.outcome == "RAISED_UNKNOWN"
+    assert child.failure.error is failure
+    assert child.target is item.downstream_event is dispatched[0]
+    assert item.canonical_commitment == item.delivery == "UNKNOWN"
+    assert len(dispatched) == len(loop.calls) == 1
+
+
+def test_event_and_agent_batches_share_only_their_exact_step_invocation():
+    loop = RecordingLoop()
+    runtime, context, _ = make_runtime(agent_execute_time=1, loop=loop)
+    scheduler = context.scheduler
+    scheduler.schedule(ScheduledEvent(1, Event("scheduled-one", "test", "t1")))
+    scheduler.schedule(ScheduledEvent(2, Event("scheduled-two", "test", "t2")))
+    context.agent_scheduler.schedule_agent("agent_001", 2)
+
+    runtime.run(2)
+
+    event_evidence = scheduler.responsibility_evidence()
+    agent_evidence = context.agent_scheduler.responsibility_evidence()
+    assert event_evidence.owner_identity is not agent_evidence.owner_identity
+    events = event_evidence.batches
+    agents = agent_evidence.batches
+    assert [batch.tick for batch in events] == [1, 2]
+    assert [batch.tick for batch in agents] == [1, 2]
+    assert events[0].invocation is agents[0].invocation
+    assert events[1].invocation is agents[1].invocation
+    assert events[0].invocation.identity is not events[1].invocation.identity
+    assert all(batch.retired for batch in (*events, *agents))
 
 
 def test_real_action_loop_returns_event_with_attempt_and_proposal_trace():

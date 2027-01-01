@@ -48,27 +48,35 @@ class Host:
         self.owner = "physical:one:agent:worker"
         self.target = "physical:one:object:handle"
         self.panel = "physical:one:object:panel"
+        from anchor_desktop.host import _install_host_physical
+        scope = frozenset((entity.id, rule.operation, rule.rule_id)
+            for entity in self.runtime.context.world_state.entities.values()
+            for rule in entity.attributes.get('physical_rules', ()))
+        # This is an explicitly assembled test application, not a production
+        # fallback policy. Restore supplies a fresh installation, never tokens.
+        class TestOperationPolicy:
+            def authorize_physical(policy, request, snapshot, captured):
+                return (request.actor_id == self.owner
+                        and (request.target_id, request.operation, captured[0].rule.rule_id) in scope)
+        self.physical_policy, self.physical_scope = TestOperationPolicy(), scope
+        self.physical_source = (None if inputs is not None or not scope else _install_host_physical(
+            self.runtime, self.physical_policy, (self.owner,), scope))
 
     def prepare(self, engine=None, operation="operate"):
         rt = self.runtime
+        if self.physical_source is None:
+            from anchor_desktop.host import _install_host_physical
+            self.physical_source = _install_host_physical(
+                rt, self.physical_policy, (self.owner,), self.physical_scope)
         proposal = ActionProposal(
             "physical:" + str(len(rt.context.event_history.get_events())),
             self.owner,
-            "operate",
+            "Interact",
             ["object:" + self.target],
             {"method": "manipulate the control", "physical_operation": operation},
         )
         attempt = ActionPipeline().create_attempt(proposal)
-        flow = ActionResolutionFlow(
-            StateTransitionResolutionEngine(
-                rt.context.world_state, rt.context.event_history, engine
-            ),
-            world_state=rt.context.world_state,
-            event_history=rt.context.event_history,
-        )
-        return flow.execute_with_result(
-            attempt, simulation_tick=rt.context.clock.capture()
-        )
+        return self.physical_source.prepare(attempt, engine=engine)
 
     def run(self, engine=None, operation="operate"):
         with self.runtime.write_fence.operation():
@@ -165,7 +173,17 @@ def test_invalid_content_or_unsupported_request_cannot_succeed(change):
     else:
         host = Host()
         before = len(host.runtime.context.event_history.get_events())
-        result, event = host.run(operation="unsupported")
+        with pytest.raises(PermissionError):
+            host.run(operation="unsupported")
+        # Separately test the domain's unresolved result; no Event is created
+        # for an uninstalled operation, even outside an execution request.
+        engine = StateTransitionResolutionEngine(host.runtime.context.world_state,
+            host.runtime.context.event_history)
+        engine.simulation_time = host.runtime.context.clock.capture()
+        result = engine.resolve(ActionPipeline().create_attempt(ActionProposal(
+            'unsupported',host.owner,'Interact',['object:'+host.target],
+            {'method':'operate','physical_operation':'unsupported'})))
+        event = None
         assert not result.confirmed and event is None and not host.value()
         assert len(host.runtime.context.event_history.get_events()) == before
         return
@@ -502,9 +520,16 @@ def test_existing_runnable_json_host_commits_the_installed_rule(capsys):
     from pathlib import Path
     from cognitive_world.examples.json_objects import run
 
+    class TestAutomationPolicy:
+        def authorize_physical(self, request, snapshot, captured):
+            return request.actor_id == 'local:demo:agent:worker'
+    rules = document()['scenarios'][0]['physical_rules']
     context = run(
         Path(__file__).resolve().parents[1] / "examples/data/physical_assembly.json",
         "visit",
+        host_physical_policy=TestAutomationPolicy(),
+        host_physical_actor_keys=('worker',),
+        host_physical_scope=tuple((r['target_ref'].split(':',1)[1],r['operation'],r['rule_id']) for r in rules),
     )
     entity = context.world_state.get_entity("local:demo:object:panel")
     assert entity.state["physical"].get("open").value is True
@@ -729,7 +754,7 @@ def test_commit_independently_rejects_actual_invalid_delta(kind):
             ActionProposal(
                 "fault-injection",
                 host.owner,
-                "operate",
+                "Interact",
                 ["object:" + host.target],
                 {
                     "method": "operate the installed control",
@@ -737,11 +762,11 @@ def test_commit_independently_rejects_actual_invalid_delta(kind):
                 },
             )
         )
-        _, event = ActionResolutionFlow(
-            FaultyResolution(),
-            world_state=world,
-            event_history=runtime.context.event_history,
-        ).execute_with_result(attempt)
+        with host.physical_source.authorize_request(attempt):
+            _, event = ActionResolutionFlow(
+                FaultyResolution(), world_state=world,
+                event_history=runtime.context.event_history,
+            ).execute_with_result(attempt)
         assert event.has_trusted_source("resolution")
         with pytest.raises(PermissionError, match="delta is not justified"):
             runtime.event_processor.dispatch_with_evidence(event)

@@ -64,12 +64,14 @@ def live_player(*, door_id="door-1", actor_id="actor-1", room_id="room-1", door_
     return service, world, history, observations, output
 
 
-def request(request_id="request-1", method="push the closed door", target="door-1"):
-    return PlayerActionRequest(request_id, "session-1", "world-1", method, method, target)
+def request(request_id="request-1", method="push the closed door", target="door-1", *, service=None):
+    session_id = service.context.player_session.session_id if service is not None else "session-1"
+    return PlayerActionRequest(request_id, session_id, "world-1", method, method, target)
 
 
-def input_request(request_id="input-1", text="Could you deal with this?"):
-    return PlayerInputRequest(request_id, "session-1", "world-1", text)
+def input_request(request_id="input-1", text="Could you deal with this?", *, service=None):
+    session_id = service.context.player_session.session_id if service is not None else "session-1"
+    return PlayerInputRequest(request_id, session_id, "world-1", text)
 
 
 def test_player_request_uses_real_resolution_event_observation_and_presentation():
@@ -168,15 +170,9 @@ def test_committed_player_request_retries_presentation_without_repeating_action(
         input_understanding_provider=understanding,
     )
     if runtime_bound:
-        from cognitive_world.runtime.runtime import SimulationRuntime
-
-        runtime = SimulationRuntime(
-            service.context, event_processor=service.processor,
-            allow_environment_provider_discovery=False,
-        )
-        runtime.start()
+        runtime = _runtime_bound_player(service)
     submit = service.submit_input if raw_input else service.submit
-    pending = input_request(text="Open the door.") if raw_input else request()
+    pending = input_request(text="Open the door.", service=service) if raw_input else request(service=service)
     original_send = output.send
 
     def interrupted_send(batch):
@@ -194,8 +190,8 @@ def test_committed_player_request_retries_presentation_without_repeating_action(
     before_observations = observations.get_by_observer("actor-1")
     assert len(output.messages_for("player-1")) == int(delivered_before_error)
     changed = (
-        input_request(text="Close the door.") if raw_input
-        else request(method="pull the closed door")
+        input_request(text="Close the door.", service=service) if raw_input
+        else request(method="pull the closed door", service=service)
     )
     with pytest.raises(PermissionError, match="request identity reused with changed content"):
         submit(changed)
@@ -1199,7 +1195,7 @@ def test_async_input_snapshot_reports_safe_provider_failure_category(failure, ex
     coordinator = PlayerInputTaskCoordinator(service)
     try:
         before = _world_snapshot(world), history.get_events()
-        handle = coordinator.submit_input(input_request("safe-provider-category", "unresolved text"))
+        handle = coordinator.submit_input(input_request("safe-provider-category", "unresolved text", service=service))
         result = coordinator.completion(handle).result(timeout=4)
         assert result.outcome_status == "reasoning_unavailable"
         assert result.recovery_code == expected
@@ -1261,10 +1257,15 @@ class BlockingInputUnderstandingProvider:
 
 
 def _runtime_bound_player(service):
-    from cognitive_world.runtime.runtime import SimulationRuntime
-
-    runtime = SimulationRuntime(
-        service.context, event_processor=service.processor,
+    from anchor_desktop.host import _assemble_player_runtime
+    # This fixture has not established any Runtime authority yet. Its standalone
+    # Presentation descriptor is replaced by fresh application-issued identity.
+    context = service.context
+    descriptor = context.player_session
+    context.player_session = None
+    runtime = _assemble_player_runtime(
+        context, player_id=descriptor.player_id, actor_id=descriptor.controlled_agent_id,
+        event_processor=service.processor,
         allow_environment_provider_discovery=False,
     )
     runtime.start()
@@ -1281,7 +1282,7 @@ def test_async_player_input_duplicate_admission_is_idempotent():
     runtime = _runtime_bound_player(service)
     coordinator = PlayerInputTaskCoordinator(service)
     try:
-        request_value = input_request("async-idempotent", "Open the door.")
+        request_value = input_request("async-idempotent", "Open the door.", service=service)
         before = len(history.get_events())
         first = coordinator.submit_input(request_value)
         duplicate = coordinator.submit_input(request_value)
@@ -1299,7 +1300,7 @@ def test_async_player_input_duplicate_admission_is_idempotent():
         assert len(history.get_events()) == before + 1
         assert world.environment["door-1"].is_open is True
         with pytest.raises(PermissionError, match="changed content"):
-            coordinator.submit_input(input_request("async-idempotent", "Close the door."))
+            coordinator.submit_input(input_request("async-idempotent", "Close the door.", service=service))
     finally:
         provider.release.set()
         coordinator.close()
@@ -1317,9 +1318,9 @@ def test_async_player_input_serializes_same_runtime_admission_order():
     coordinator = PlayerInputTaskCoordinator(service, timeout_seconds=4)
     try:
         before = len(history.get_events())
-        first = coordinator.submit_input(input_request("async-first", "Open it."))
+        first = coordinator.submit_input(input_request("async-first", "Open it.", service=service))
         assert provider.entered.wait(2)
-        second = coordinator.submit_input(input_request("async-second", "Open it too."))
+        second = coordinator.submit_input(input_request("async-second", "Open it too.", service=service))
         assert provider.calls == ["async-first"]
         provider.release.set()
         first_result = coordinator.completion(first).result(timeout=4)
@@ -1360,9 +1361,9 @@ def test_async_player_input_captures_target_authorization_when_worker_starts():
     coordinator = PlayerInputTaskCoordinator(service, timeout_seconds=4)
     try:
         before = history.get_events()
-        first = coordinator.submit_input(input_request("async-auth-first", "Unclear input."))
+        first = coordinator.submit_input(input_request("async-auth-first", "Unclear input.", service=service))
         assert provider.entered.wait(2)
-        second = coordinator.submit_input(input_request("async-auth-second", "Open the late door."))
+        second = coordinator.submit_input(input_request("async-auth-second", "Open the late door.", service=service))
         allowed.add("late-door")
         provider.release.set()
         first_result = coordinator.completion(first).result(timeout=3)
@@ -1403,7 +1404,7 @@ def test_async_admission_returns_while_authorized_target_projection_is_blocked()
 
     def submit():
         result.append(coordinator.submit_input(input_request(
-            "async-admission-before-projection", "Unclear input.",
+            "async-admission-before-projection", "Unclear input.", service=service,
         )))
         accepted.set()
 
@@ -1444,7 +1445,7 @@ def test_async_player_input_uncommitted_late_result_cannot_write(termination):
     try:
         before_world = _world_snapshot(world)
         before_events = history.get_events()
-        handle = coordinator.submit_input(input_request(f"async-{termination}", "Open it."))
+        handle = coordinator.submit_input(input_request(f"async-{termination}", "Open it.", service=service))
         assert provider.entered.wait(2)
         if termination == "cancel":
             assert coordinator.cancel(handle) is True
@@ -1477,7 +1478,7 @@ def test_async_player_input_restore_generation_invalidates_original_task_permit(
     coordinator = PlayerInputTaskCoordinator(service, timeout_seconds=4)
     try:
         before = history.get_events()
-        handle = coordinator.submit_input(input_request("async-old-generation", "Open it."))
+        handle = coordinator.submit_input(input_request("async-old-generation", "Open it.", service=service))
         assert provider.entered.wait(2)
         runtime.freeze_writes()
         runtime.unfreeze_writes()
@@ -1506,7 +1507,7 @@ def test_old_async_task_cannot_write_into_a_new_runtime():
     try:
         old_before = old_history.get_events()
         new_before = new_history.get_events()
-        handle = coordinator.submit_input(input_request("async-old-task", "Open it."))
+        handle = coordinator.submit_input(input_request("async-old-task", "Open it.", service=old_service))
         assert provider.entered.wait(2)
         old_runtime.freeze_writes()
         provider.release.set()
@@ -1547,7 +1548,7 @@ def test_async_player_presentation_retry_does_not_repeat_interpretation_or_event
     monkeypatch.setattr(output, "send", fail_once)
     try:
         before = len(history.get_events())
-        handle = coordinator.submit_input(input_request("async-delivery", "Open the door."))
+        handle = coordinator.submit_input(input_request("async-delivery", "Open the door.", service=service))
         first = coordinator.completion(handle).result(timeout=4)
         assert first.execution is PlayerTaskExecutionState.COMPLETED
         assert first.delivery is PlayerTaskDeliveryState.RETRYABLE
@@ -1599,7 +1600,7 @@ def test_async_presentation_retry_is_serialized_with_runtime_generation_advance(
     monkeypatch.setattr(output, "send", fail_first_send)
     try:
         before_events = history.get_events()
-        handle = coordinator.submit_input(input_request("async-delivery-generation", "Open the door."))
+        handle = coordinator.submit_input(input_request("async-delivery-generation", "Open the door.", service=service))
         failed_delivery = coordinator.completion(handle).result(timeout=4)
         assert failed_delivery.execution is PlayerTaskExecutionState.COMPLETED
         assert failed_delivery.delivery is PlayerTaskDeliveryState.RETRYABLE
@@ -1669,7 +1670,7 @@ def test_async_presentation_retry_is_rejected_after_runtime_generation_advance(m
     monkeypatch.setattr(output, "send", fail_first_send)
     try:
         before_events = len(history.get_events())
-        handle = coordinator.submit_input(input_request("async-delivery-stale", "Open the door."))
+        handle = coordinator.submit_input(input_request("async-delivery-stale", "Open the door.", service=service))
         completed = coordinator.completion(handle).result(timeout=4)
         assert completed.delivery is PlayerTaskDeliveryState.RETRYABLE
         assert len(history.get_events()) == before_events + 1
@@ -1714,7 +1715,7 @@ def test_async_presentation_retry_uses_service_then_runtime_lock_order(monkeypat
 
     monkeypatch.setattr(output, "send", fail_first_send)
     try:
-        handle = coordinator.submit_input(input_request("async-lock-order", "Open the door."))
+        handle = coordinator.submit_input(input_request("async-lock-order", "Open the door.", service=service))
         assert coordinator.completion(handle).result(timeout=4).delivery is PlayerTaskDeliveryState.RETRYABLE
 
         def paused_resolution(*args, **kwargs):
@@ -1728,7 +1729,7 @@ def test_async_presentation_retry_uses_service_then_runtime_lock_order(monkeypat
             try:
                 with service.processor.write_fence.operation():
                     service.submit(PlayerActionRequest(
-                        "sync-during-delivery", "session-1", "world-1",
+                        "sync-during-delivery", service.context.player_session.session_id, "world-1",
                         "open the door", "push the closed door", "door-1",
                     ))
             except RuntimeError as exc:
@@ -1759,6 +1760,11 @@ def test_async_presentation_retry_uses_service_then_runtime_lock_order(monkeypat
         assert sync_errors == []
         retry_result.append(retry.result(timeout=3))
         assert retry_result[0].delivery is PlayerTaskDeliveryState.DELIVERED
+        evidence = coordinator.lifecycle_evidence()
+        worker, = evidence.worker_snapshot.workers
+        assert worker.thread_id == id(coordinator._worker_history._records()[0].thread)
+        assert worker.registration == "CONFIRMED" and worker.state == "ALIVE"
+        assert evidence.worker_snapshot.coverage == evidence.executor_termination == "UNKNOWN"
         assert len(output.messages_for("player-1")) == 1
         assert len(provider.calls) == 1
     finally:
@@ -1806,13 +1812,13 @@ def test_async_close_resolves_queued_presentation_retry_as_pending_recovery(monk
     monkeypatch.setattr(output, "send", fail_first_send)
     try:
         before_events = len(history.get_events())
-        first = coordinator.submit_input(input_request("async-close-retryable", "Open it."))
+        first = coordinator.submit_input(input_request("async-close-retryable", "Open it.", service=service))
         first_result = coordinator.completion(first).result(timeout=4)
         assert first_result.delivery is PlayerTaskDeliveryState.RETRYABLE
         committed_count = len(history.get_events())
         assert committed_count == before_events + 1
 
-        second = coordinator.submit_input(input_request("async-close-running", "Open it again."))
+        second = coordinator.submit_input(input_request("async-close-running", "Open it again.", service=service))
         assert provider.entered.wait(2)
         retry = coordinator.retry_presentation(first)
         coordinator.close()
@@ -1824,6 +1830,15 @@ def test_async_close_resolves_queued_presentation_retry_as_pending_recovery(monk
         assert retry_result.delivery is PlayerTaskDeliveryState.PENDING
         assert retry_result.recovery_code == "coordinator_closed"
         assert coordinator.get_status(second).execution is PlayerTaskExecutionState.CANCELLED
+        evidence = coordinator.lifecycle_evidence()
+        first_evidence, second_evidence = evidence.tasks
+        assert first_evidence.retries[0][0][1] == "CANCELLED"
+        assert first_evidence.retries[0][3][0] == "NOT_ENTERED"
+        assert first_evidence.retries[0][4][0] == "SUCCEEDED"
+        assert second_evidence.callable[0] == "ENTERED"
+        assert second_evidence.futures[1][1] == "SUCCEEDED"
+        assert evidence.executor_termination == second_evidence.receipt == "UNKNOWN"
+        assert coordinator.lifecycle_evidence() == evidence
 
         provider.release.set()
         assert provider.finished.wait(2)
@@ -1860,7 +1875,7 @@ def test_async_cancel_after_commit_boundary_is_too_late_and_does_not_rollback(mo
     monkeypatch.setattr(service.processor, "process_with_evidence", paused_commit)
     try:
         before = len(history.get_events())
-        handle = coordinator.submit_input(input_request("async-commit-won", "Open the door."))
+        handle = coordinator.submit_input(input_request("async-commit-won", "Open the door.", service=service))
         assert commit_entered.wait(2)
         cancel_result = []
         cancel_thread = Thread(
@@ -1879,3 +1894,1471 @@ def test_async_cancel_after_commit_boundary_is_too_late_and_does_not_rollback(mo
         commit_release.set()
         coordinator.close()
         runtime.stop()
+
+
+def test_p43_reentrant_completion_and_failed_retry_keep_exact_task(monkeypatch):
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    provider = ScriptedInputUnderstandingProvider([
+        PlayerInputAssessment(InputUnderstandingStatus.ACTION, intent="open the door",
+                              method="push the closed door", target_ref="door-1"),
+    ])
+    service, _, history, _, output = live_player(input_understanding_provider=provider)
+    runtime = _runtime_bound_player(service)
+    coordinator = PlayerInputTaskCoordinator(service)
+    entered, release, observed = Event(), Event(), Event()
+    execute = coordinator._execute_task
+    samples = []
+    failure = RuntimeError("retry handoff failed")
+
+    def hold(record):
+        entered.set()
+        assert release.wait(4)
+        execute(record)
+
+    def fail_send(_):
+        raise ConnectionError("undelivered presentation")
+
+    def reobserve(_):
+        samples.append(coordinator.lifecycle_evidence().tasks[0])
+        observed.set()
+
+    def fail_submit(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(coordinator, "_execute_task", hold)
+    monkeypatch.setattr(output, "send", fail_send)
+    try:
+        handle = coordinator.submit_input(input_request("p43-reentrant", "Open the door.", service=service))
+        assert entered.wait(4)
+        completion = coordinator.completion(handle)
+        completion.add_done_callback(reobserve)
+        release.set()
+        assert observed.wait(4)
+        during, = samples
+        assert during.callable[0] == "ENTERED"
+        assert during.futures[1][1] == "UNKNOWN"
+        assert during.timer_alive is None
+        assert during.callbacks[0][2] == "ENTERED"
+        assert during.timer_cancel_requested
+        events = tuple(history.get_events())
+        monkeypatch.setattr(coordinator._executor, "submit", fail_submit)
+        with pytest.raises(RuntimeError) as caught:
+            coordinator.retry_presentation(handle)
+        assert caught.value is failure
+        current, = coordinator.lifecycle_evidence().tasks
+        assert current.futures[1][1] == "SUCCEEDED"
+        work, result, handoff, worker, callback = current.retries[0]
+        assert current.handle == handle.value and current.delivery == "pending"
+        assert work is None and result[1] == "PENDING" and handoff == ("UNKNOWN", id(failure))
+        assert worker[0] == callback[0] == "NOT_ENTERED"
+        assert current.receipt == current.responsibility_release == "UNKNOWN"
+        assert tuple(history.get_events()) == events
+    finally:
+        release.set()
+        coordinator.close()
+        runtime.stop()
+
+
+@pytest.mark.parametrize("completion_path", ["finish", "cancel"])
+def test_lifecycle_evidence_samples_only_outside_completion_lock(monkeypatch, completion_path):
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    provider = ScriptedInputUnderstandingProvider([
+        PlayerInputAssessment(InputUnderstandingStatus.ACTION, intent="open the door",
+                              method="push the closed door", target_ref="door-1"),
+    ])
+    service, _, history, _, _ = live_player(input_understanding_provider=provider)
+    runtime = _runtime_bound_player(service)
+    coordinator = PlayerInputTaskCoordinator(service)
+    entered, release = Event(), Event()
+    execute = coordinator._execute_task
+    samples, probes = [], []
+
+    def hold(record):
+        entered.set()
+        assert release.wait(4)
+        execute(record)
+
+    monkeypatch.setattr(coordinator, "_execute_task", hold)
+    try:
+        handle = coordinator.submit_input(input_request("p43-lock", "Open the door.", service=service))
+        assert entered.wait(4)
+        record = coordinator._record(handle)
+        work, timer = record.work, record.timer
+        completion = coordinator.completion(handle)
+        sample_future = coordinator._future_evidence
+        sample_timer = timer.is_alive
+        worker, = coordinator._worker_history._records()
+        sample_worker = worker.thread.is_alive
+
+        def observed_worker():
+            probes.append(("worker_thread", coordinator._lock.held_by_current_thread()))
+            return sample_worker()
+
+        monkeypatch.setattr(worker.thread, "is_alive", observed_worker)
+
+        def observed_future(future):
+            probes.append(("future", coordinator._lock.held_by_current_thread()))
+            return sample_future(future)
+
+        def observed_timer():
+            probes.append(("timer_thread", coordinator._lock.held_by_current_thread()))
+            return sample_timer()
+
+        def observe(done):
+            samples.append((
+                coordinator._lock.held_by_current_thread(), record.completion.done(),
+                done.done(), coordinator.lifecycle_evidence(), coordinator.lifecycle_evidence(),
+            ))
+
+        monkeypatch.setattr(coordinator, "_future_evidence", observed_future)
+        monkeypatch.setattr(timer, "is_alive", observed_timer)
+        completion.add_done_callback(observe)
+        if completion_path == "cancel":
+            assert coordinator.cancel(handle)
+        release.set()
+        work.result(timeout=5)
+
+        (owned, source_done, view_done, first, second), = samples
+        assert owned and source_done and view_done
+        assert first == second and probes == []
+        assert first.worker_snapshot.validity == "UNKNOWN"
+        assert first.worker_snapshot.workers[0].thread_id == id(worker.thread)
+        assert first.worker_snapshot.workers[0].state == "UNKNOWN"
+        during, = first.tasks
+        assert during.handle == handle.value and during.timer_cancel_requested
+        assert during.execution == ("completed" if completion_path == "finish" else "cancelled")
+        assert during.futures == ((id(work), "UNKNOWN", None), (id(record.completion), "UNKNOWN", None))
+        assert during.callbacks == ((id(record.completion), id(completion), "ENTERED", None),)
+        assert during.timer_alive is None
+
+        events = tuple(history.get_events())
+        failure = record.callable.failure
+        relays = tuple(record.relays)
+        fresh, = coordinator.lifecycle_evidence().tasks
+        repeated, = coordinator.lifecycle_evidence().tasks
+        assert fresh.futures == repeated.futures == (
+            (id(work), "SUCCEEDED", None), (id(record.completion), "SUCCEEDED", None),
+        )
+        assert fresh.callbacks == repeated.callbacks == (
+            (id(record.completion), id(completion), "SUCCEEDED", None),
+        )
+        assert type(fresh.timer_alive) is bool and type(repeated.timer_alive) is bool
+        assert {kind for kind, _ in probes} == {"future", "timer_thread", "worker_thread"}
+        assert not any(owned for _, owned in probes)
+        assert len(samples) == 1 and tuple(record.relays) == relays
+        assert coordinator._record(handle) is record and record.callable.failure is failure
+        assert tuple(history.get_events()) == events
+    finally:
+        release.set()
+        coordinator.close()
+        runtime.stop()
+
+
+def test_coordinator_lock_preserves_ownership_after_unmatched_exit(monkeypatch):
+    from types import SimpleNamespace
+
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    service, *_ = live_player()
+    runtime = _runtime_bound_player(service)
+    coordinator = PlayerInputTaskCoordinator(service)
+    lock = coordinator._lock
+    entered, release = Event(), Event()
+    failure = RuntimeError("underlying release failed")
+
+    def hold(_record):
+        entered.set()
+        assert release.wait(5)
+
+    def fail_release():
+        raise failure
+
+    def forbidden_sample(*_):
+        pytest.fail("live observation sampled while the Coordinator lock was held")
+
+    monkeypatch.setattr(coordinator, "_execute_task", hold)
+    try:
+        with lock:
+            assert lock.held_by_current_thread()
+        assert not lock.held_by_current_thread()
+        with pytest.raises(RuntimeError):
+            lock.__exit__(None, None, None)
+        assert not lock.held_by_current_thread()
+
+        handle = coordinator.submit_input(input_request("p43-unmatched-exit", "Look.", service=service))
+        assert entered.wait(4)
+        record = coordinator._record(handle)
+        with lock:
+            assert lock.held_by_current_thread()
+            with pytest.raises(ValueError):
+                with lock:
+                    assert lock.held_by_current_thread()
+                    raise ValueError("exceptional recursive exit")
+            assert lock.held_by_current_thread()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(lock, "_lock", SimpleNamespace(release=fail_release))
+                with pytest.raises(RuntimeError) as caught:
+                    lock.__exit__(None, None, None)
+                assert caught.value is failure
+                assert lock.held_by_current_thread()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(coordinator, "_future_evidence", forbidden_sample)
+                patch.setattr(record.timer, "is_alive", forbidden_sample)
+                evidence, = coordinator.lifecycle_evidence().tasks
+                assert evidence.futures == (
+                    (id(record.work), "UNKNOWN", None),
+                    (id(record.completion), "UNKNOWN", None),
+                )
+                assert evidence.timer_alive is None
+                assert evidence.handle == handle.value
+                assert evidence.callable[0] == "ENTERED"
+        assert not lock.held_by_current_thread()
+        fresh, = coordinator.lifecycle_evidence().tasks
+        assert fresh.futures[0] == (id(record.work), "PENDING", None)
+        assert fresh.timer_alive is True
+    finally:
+        release.set()
+        coordinator.close()
+        runtime.stop()
+
+
+
+@pytest.fixture
+def p46b_coordinator(monkeypatch, tmp_path):
+    from concurrent.futures import Future
+    from anchor_desktop.product_gateway import DesktopProductGateway
+    from cognitive_world.core.persistence import HmacPersistenceTrust
+    from cognitive_world.player import async_coordinator as module
+
+    authority = object()
+    gateway = DesktopProductGateway(
+        saves_root=tmp_path, input_understanding_provider=object(),
+        trust_supplier=lambda: HmacPersistenceTrust(b"relay-seal-regression" * 4),
+        _relay_seal_authority=authority,
+    )
+    executor = gateway._executor
+
+    def submit_creation(work):
+        future = Future()
+        future.set_result(work())
+        return future
+
+    monkeypatch.setattr(executor, "submit", submit_creation)
+    gateway.begin_world("rain-harbor")
+    assert gateway.entry_status().state == "ready"
+    session = gateway._active
+    coordinator = session.player_tasks
+    monkeypatch.setattr(module.Timer, "start", lambda timer: None)
+    monkeypatch.setattr(coordinator._executor, "submit", lambda *args: Future())
+
+    def seal():
+        gateway._authorize_relay_seal(session, authority=authority)
+
+    service = session.player_service
+    request = PlayerInputRequest("p46b", service.context.player_session.session_id, service.world_id, "Open.")
+    try:
+        handle = coordinator.submit_input(request)
+        yield module, coordinator, handle, seal
+    finally:
+        session.close()
+        executor.shutdown(wait=True, cancel_futures=True)
+
+
+@pytest.mark.parametrize("admission_first", [True, False])
+def test_p46b_completion_and_seal_linearization(p46b_coordinator, monkeypatch, admission_first):
+    module, coordinator, handle, seal = p46b_coordinator
+    kept = coordinator.completion(handle)
+    abandoned = coordinator.completion(handle)
+    assert abandoned.cancel()
+    coordinator.close()
+    record = coordinator._record(handle)
+    assert coordinator.completion(handle).result() == kept.result()
+    register = record.completion.add_done_callback
+    registrations = []
+
+    def register_once(callback):
+        registrations.append(callback)
+        register(callback)
+
+    monkeypatch.setattr(record.completion, "add_done_callback", register_once)
+    if admission_first:
+        register_view = coordinator._future_view
+
+        def seal_before_registration(relay):
+            assert relay is record.relays[-1]
+            assert not coordinator._lock.held_by_current_thread()
+            seal()
+            evidence = coordinator.lifecycle_evidence()
+            assert evidence.result_delivery_scope == "SEALED"
+            assert not evidence.local_scope_closed
+            return register_view(relay)
+
+        monkeypatch.setattr(coordinator, "_future_view", seal_before_registration)
+        assert coordinator.completion(handle).result() == kept.result()
+        assert len(registrations) == 1
+    else:
+        seal()
+    count = len(record.relays)
+    assert coordinator.get_status(handle) == kept.result()
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "Future", lambda: pytest.fail("sealed completion allocated a Future"))
+        with pytest.raises(module.RelayAdmissionClosed):
+            coordinator.completion(handle)
+        with pytest.raises(TypeError):
+            coordinator.completion(object())
+        with pytest.raises(KeyError):
+            coordinator.completion(module.PlayerInputTaskHandle("unknown"))
+    assert len(record.relays) == count
+    assert len(registrations) == int(admission_first)
+    assert abandoned.cancelled()
+    evidence = coordinator.lifecycle_evidence()
+    assert evidence.local_scope_closed and evidence.executor_termination == "UNKNOWN"
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_p46b_incumbent_retry_retains_only_original_relay(p46b_coordinator, monkeypatch, stale):
+    from concurrent.futures import Future
+
+    module, coordinator, handle, seal = p46b_coordinator
+    record = coordinator._record(handle)
+    coordinator._finish(record, module.PlayerTaskExecutionState.COMPLETED,
+                        module.PlayerTaskDeliveryState.RETRYABLE)
+    monkeypatch.setattr(coordinator, "_runtime_binding_is_current", lambda record: not stale)
+    retry_work = Future()
+
+    def submit_and_close(*args):
+        coordinator.close()
+        seal()
+        return retry_work
+
+    monkeypatch.setattr(coordinator._executor, "submit", submit_and_close)
+    if stale:
+        register_view = coordinator._future_view
+
+        def seal_before_stale_registration(relay):
+            coordinator.close()
+            seal()
+            return register_view(relay)
+
+        monkeypatch.setattr(coordinator, "_future_view", seal_before_stale_registration)
+    view = coordinator.retry_presentation(handle)
+    retry, = record.retries
+    relay, = record.relays
+    assert retry.relay is relay and relay.view is view
+    if not stale:
+        assert not coordinator.lifecycle_evidence().local_scope_closed
+        assert retry_work.cancel()
+    assert view.done()
+    with pytest.raises(PermissionError):
+        coordinator._future_view(relay)
+    with pytest.raises(RuntimeError, match="coordinator is closed"):
+        coordinator.retry_presentation(handle)
+    with pytest.raises(module.RelayAdmissionClosed):
+        coordinator.completion(handle)
+
+
+def test_p46b_retry_publication_failure_keeps_work_and_excludes_unentered_relay(
+    p46b_coordinator, monkeypatch,
+):
+    from concurrent.futures import Future
+
+    module, coordinator, handle, seal = p46b_coordinator
+    record = coordinator._record(handle)
+    work = Future()
+    error = RuntimeError("retry Future publication failed")
+    coordinator._finish(record, module.PlayerTaskExecutionState.COMPLETED,
+                        module.PlayerTaskDeliveryState.RETRYABLE)
+    monkeypatch.setattr(coordinator, "_runtime_binding_is_current", lambda record: True)
+    monkeypatch.setattr(coordinator._executor, "submit", lambda *args: work)
+    observe = coordinator._observe_activity
+
+    def inject(activity, effect, *args):
+        if effect is setattr:
+            def fail():
+                raise error
+            return observe(activity, fail)
+        return observe(activity, effect, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(coordinator, "_observe_activity", inject)
+        with pytest.raises(RuntimeError) as caught:
+            coordinator.retry_presentation(handle)
+    assert caught.value is error
+    retry, = record.retries
+    assert retry.handoff.result is work and retry.work is None
+    assert retry.handoff.publication.failure[0] is error and retry.handoff.publication.failure[1] is not None
+    assert retry.relay_admission.state == "EXCLUDED" and not record.relays
+    coordinator.close()
+    seal()
+    evidence = coordinator.lifecycle_evidence()
+    assert evidence.result_delivery_scope == "SEALED" and not evidence.local_scope_closed
+    assert f"{handle.value}:retry_registration" in evidence.closure_blockers
+    with pytest.raises(module.RelayAdmissionClosed):
+        coordinator.completion(handle)
+
+
+def test_p46b_registration_uncertainty_retains_first_failure_and_reentrant_facts(
+    p46b_coordinator, monkeypatch,
+):
+    module, coordinator, handle, seal = p46b_coordinator
+    coordinator.close()
+    record = coordinator._record(handle)
+    register = record.completion.add_done_callback
+    error = RuntimeError("registration outcome unknown")
+    observed = []
+
+    def inline_then_fail(callback):
+        seal()
+        with coordinator._lock:
+            register(callback)
+            observed.append(coordinator.lifecycle_evidence())
+        raise error
+
+    def forbid_locked_sampling(*args):
+        assert not coordinator._lock.held_by_current_thread()
+        return original_sample(*args)
+
+    original_sample = coordinator._future_evidence
+    monkeypatch.setattr(coordinator, "_future_evidence", forbid_locked_sampling)
+    monkeypatch.setattr(record.completion, "add_done_callback", inline_then_fail)
+    with pytest.raises(RuntimeError) as caught:
+        coordinator.completion(handle)
+    assert caught.value is error
+    relay, = record.relays
+    assert relay.registration.failure[0] is error and relay.registration.failure[1] is not None
+    assert observed[0].closure_validity == "UNKNOWN"
+    assert observed[0].tasks[0].callbacks[0][:3] == (id(relay.source), id(relay.view), "SUCCEEDED")
+    fresh = coordinator.lifecycle_evidence()
+    assert fresh.closure_validity == "VALID" and fresh.result_delivery_scope == "SEALED"
+    assert not fresh.local_scope_closed
+    with pytest.raises(module.RelayAdmissionClosed):
+        coordinator.completion(handle)
+    assert record.relays == [relay]
+
+
+@pytest.mark.parametrize("site", ["timer", "submit", "publish"])
+def test_p46a_initial_handoff_keeps_exact_evidence(monkeypatch, site):
+    from concurrent.futures import Future
+    from cognitive_world.player import async_coordinator as module
+
+    service, *_ = live_player()
+    runtime = _runtime_bound_player(service)
+    coordinator = module.PlayerInputTaskCoordinator(service)
+    failure = RuntimeError(site)
+    work = Future()
+    submissions = []
+    observe = coordinator._observe_activity
+
+    def start(timer):
+        if site == "timer":
+            raise failure
+
+    def submit(*args):
+        submissions.append(args)
+        if site == "submit":
+            raise failure
+        return work
+
+    def record_activity(activity, call, *args):
+        if site == "publish" and call is setattr:
+            def fail():
+                raise failure
+            return observe(activity, fail)
+        return observe(activity, call, *args)
+
+    monkeypatch.setattr(module.Timer, "start", start)
+    monkeypatch.setattr(coordinator._executor, "submit", submit)
+    monkeypatch.setattr(coordinator, "_observe_activity", record_activity)
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            coordinator.submit_input(input_request("p46a-initial", "Open.", service=service))
+        assert caught.value is failure
+        record, = coordinator._by_handle.values()
+        task, = coordinator.lifecycle_evidence().tasks
+        timer, handoff = task.boundaries[:2]
+        if site == "timer":
+            assert timer[1] == ("UNKNOWN", id(failure))
+            assert handoff[1] == ("NOT_ENTERED", None) and not submissions
+            assert record.timer_start.failure[0] is failure
+        elif site == "submit":
+            assert timer[1] == ("SUCCEEDED", None)
+            assert handoff[1] == ("UNKNOWN", id(failure)) and handoff[2] is None
+            assert len(submissions) == 1 and record.admission.failure[0] is failure
+        else:
+            assert handoff[1] == ("SUCCEEDED", None) and handoff[2] == id(work)
+            assert handoff[3] == ("FAILED", id(failure))
+            assert record.work is None and record.admission.result is work
+            assert len(submissions) == 1
+    finally:
+        coordinator.close()
+        runtime.stop()
+
+
+def test_p46a_reentrant_timer_cutoff_prevents_submit(monkeypatch):
+    from cognitive_world.player import async_coordinator as module
+
+    service, *_ = live_player()
+    runtime = _runtime_bound_player(service)
+    coordinator = module.PlayerInputTaskCoordinator(service)
+    submitted = []
+    monkeypatch.setattr(module.Timer, "start", lambda timer: coordinator.close())
+    monkeypatch.setattr(coordinator._executor, "submit", lambda *args: submitted.append(args))
+    try:
+        with pytest.raises(RuntimeError, match="coordinator is closed"):
+            coordinator.submit_input(input_request("p46a-cutoff", "Open.", service=service))
+        task, = coordinator.lifecycle_evidence().tasks
+        assert task.boundaries[0][1] == ("SUCCEEDED", None)
+        assert task.boundaries[1][1] == ("NOT_ENTERED", None)
+        assert task.execution == "cancelled" and not submitted
+    finally:
+        coordinator.close()
+        runtime.stop()
+
+
+def test_p46a_post_close_relay_retains_registration_failure(monkeypatch):
+    from concurrent.futures import Future
+    from cognitive_world.player import async_coordinator as module
+
+    service, *_ = live_player()
+    runtime = _runtime_bound_player(service)
+    coordinator = module.PlayerInputTaskCoordinator(service)
+    monkeypatch.setattr(coordinator._executor, "submit", lambda *args: Future())
+    try:
+        handle = coordinator.submit_input(input_request("p46a-late-view", "Open.", service=service))
+        coordinator.close()
+        record = coordinator._record(handle)
+        failure = RuntimeError("registration raised after callback")
+        register = record.completion.add_done_callback
+
+        def register_then_raise(callback):
+            register(callback)
+            raise failure
+
+        monkeypatch.setattr(record.completion, "add_done_callback", register_then_raise)
+        with pytest.raises(RuntimeError) as caught:
+            coordinator.completion(handle)
+        assert caught.value is failure
+        relay, = record.relays
+        assert relay.source is record.completion
+        assert relay.view.result().execution is module.PlayerTaskExecutionState.CANCELLED
+        assert relay.activity.state == "SUCCEEDED"
+        assert relay.registration.failure[0] is failure and relay.registration.failure[1] is not None
+        assert coordinator.lifecycle_evidence().result_delivery_scope == "OPEN"
+    finally:
+        coordinator.close()
+        runtime.stop()
+
+
+
+def test_p46a_retry_registration_failure_keeps_returned_future(monkeypatch):
+    from concurrent.futures import Future
+    from cognitive_world.player import async_coordinator as module
+
+    service, *_ = live_player()
+    runtime = _runtime_bound_player(service)
+    coordinator = module.PlayerInputTaskCoordinator(service)
+    failure = RuntimeError("retry callback registration")
+    first_work = Future()
+    first_work.set_result(None)
+    submitted = []
+
+    class InterruptedRegistration(Future):
+        def add_done_callback(self, callback):
+            super().add_done_callback(callback)
+            raise failure
+
+    retry_work = InterruptedRegistration()
+    retry_work.cancel()
+
+    def submit(*args):
+        submitted.append(args)
+        return first_work if len(submitted) == 1 else retry_work
+
+    monkeypatch.setattr(coordinator._executor, "submit", submit)
+    try:
+        handle = coordinator.submit_input(input_request("p46a-retry", "Open.", service=service))
+        record = coordinator._record(handle)
+        coordinator._finish(record, module.PlayerTaskExecutionState.COMPLETED,
+                            module.PlayerTaskDeliveryState.RETRYABLE)
+        with pytest.raises(RuntimeError) as caught:
+            coordinator.retry_presentation(handle)
+        retry, = record.retries
+        assert caught.value is failure and len(submitted) == 2
+        assert retry.work is retry.handoff.result is retry_work
+        assert retry.handoff.publication.state == "SUCCEEDED"
+        assert retry.cancellation_callback.state == "SUCCEEDED"
+        assert retry.cancellation_registration.failure[0] is failure
+        assert retry.cancellation_registration.failure[1] is not None
+        assert retry.completion.result().recovery_code == "coordinator_closed"
+    finally:
+        coordinator.close()
+        runtime.stop()
+
+
+@pytest.mark.parametrize("publication", ["normal", "before", "after"])
+def test_p410_coordinator_exact_worker_and_registration_failure(monkeypatch, publication):
+    from threading import current_thread
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    service, *_ = live_player()
+    runtime = _runtime_bound_player(service)
+    coordinator = PlayerInputTaskCoordinator(service)
+    history = coordinator._worker_history
+    entered, release = Event(), Event()
+    failure = RuntimeError("registration")
+    calls = []
+    execute = coordinator._execute_task
+
+    def publish(record):
+        if publication == "after":
+            history._registrations.append(record)
+        raise failure
+
+    def hold(record):
+        calls.append(current_thread())
+        entered.set()
+        assert release.wait(5)
+        return execute(record)
+
+    if publication != "normal":
+        monkeypatch.setattr(history, "_publish", publish)
+    monkeypatch.setattr(coordinator, "_execute_task", hold)
+    try:
+        initial = coordinator.lifecycle_evidence()
+        assert initial.worker_snapshot.workers == () and initial.worker_snapshot.coverage == "UNKNOWN"
+        handle = coordinator.submit_input(input_request("p410-worker", "Open.", service=service))
+        assert entered.wait(5)
+        thread, = calls
+        record, = history._records()
+        assert record.thread is thread
+        evidence = coordinator.lifecycle_evidence()
+        worker, = evidence.worker_snapshot.workers
+        assert evidence.worker_snapshot.executor_id == id(coordinator._executor)
+        assert evidence.worker_snapshot.coverage == evidence.executor_termination == "UNKNOWN"
+        assert worker.thread_id == id(thread)
+        if publication == "normal":
+            assert worker.registration == "CONFIRMED" and worker.state == "ALIVE"
+        else:
+            assert record.failure[0] is failure and record.failure[1] is not None
+            assert worker.failure_id == id(failure)
+            assert worker.registration == worker.state == "UNKNOWN"
+        release.set()
+        coordinator._record(handle).work.result(timeout=5)
+        coordinator.close()
+        assert coordinator.completion(handle).done()
+        after = coordinator.lifecycle_evidence()
+        assert after.result_delivery_scope == "OPEN" and after.executor_termination == "UNKNOWN"
+        assert len(calls) == 1
+    finally:
+        release.set()
+        if not coordinator._closed:
+            coordinator.close()
+        runtime.stop()
+
+
+def test_p410_coordinator_sampling_failure_and_stale_observation(monkeypatch):
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    service, *_ = live_player()
+    runtime = _runtime_bound_player(service)
+    coordinator = PlayerInputTaskCoordinator(service)
+    try:
+        handle = coordinator.submit_input(input_request("p410-sampling", "Open.", service=service))
+        coordinator._record(handle).work.result(timeout=5)
+        history = coordinator._worker_history
+        worker, = history._records()
+        original = worker.thread.is_alive
+
+        def failed():
+            assert not coordinator._lock.held_by_current_thread()
+            raise RuntimeError("sampling")
+
+        monkeypatch.setattr(worker.thread, "is_alive", failed)
+        assert coordinator.lifecycle_evidence().worker_snapshot.workers[0].state == "UNKNOWN"
+
+        def drift():
+            assert not coordinator._lock.held_by_current_thread()
+            with coordinator._lock:
+                history._generation += 1
+            return False
+
+        monkeypatch.setattr(worker.thread, "is_alive", drift)
+        stale = coordinator.lifecycle_evidence().worker_snapshot
+        assert stale.validity == "STALE" and stale.workers[0].state == "UNKNOWN"
+        assert not worker.terminated
+        monkeypatch.setattr(worker.thread, "is_alive", original)
+        fresh = coordinator.lifecycle_evidence()
+        assert fresh.worker_snapshot.workers[0].state == "ALIVE"
+        assert fresh.worker_snapshot.coverage == fresh.executor_termination == "UNKNOWN"
+    finally:
+        coordinator.close()
+        runtime.stop()
+
+
+
+@pytest.fixture
+def p412_transport(monkeypatch):
+    from cognitive_world.dialogue import ollama
+    from cognitive_world.player.input_understanding import OllamaPlayerInputUnderstandingProvider
+
+    class Transport:
+        def __init__(self):
+            self.effects = []
+            self.failures = {}
+            self.responses = []
+            self.status = 200
+
+        def step(self, name):
+            self.effects.append(name)
+            if name in self.failures:
+                raise self.failures[name]
+
+    transport = Transport()
+
+    class Response:
+        status = 200
+
+        def read(self, limit):
+            transport.step("read")
+            return transport.responses.pop(0)
+
+        def close(self):
+            transport.step("response_close")
+
+    class Connection:
+        def __init__(self, *args, **kwargs):
+            transport.step("connection")
+
+        def request(self, *args, **kwargs):
+            transport.step("request")
+
+        def getresponse(self):
+            transport.step("response")
+            response = Response()
+            response.status = transport.status
+            return response
+
+        def close(self):
+            transport.step("connection_close")
+
+    monkeypatch.setattr(ollama.http.client, "HTTPConnection", Connection)
+    transport.provider = OllamaPlayerInputUnderstandingProvider("http://127.0.0.1:11434/v1", "local", 1)
+    return transport
+
+
+def _p412_payload(value):
+    import json
+
+    return json.dumps({"choices": [{"message": {"content": json.dumps(value)}}]}).encode()
+
+
+@pytest.mark.parametrize("site", ["connection", "request", "response", "redirect", "http", "limit",
+                                  "read", "response_close", "connection_close"])
+def test_p412_local_transport_failure_boundaries(p412_transport, site):
+    t = p412_transport
+    service, *_ = live_player(input_understanding_provider=t.provider)
+    failure = TimeoutError(site)
+    if site in {"redirect", "http"}:
+        t.status = 302 if site == "redirect" else 503
+    elif site != "limit":
+        t.failures[site] = failure
+    t.responses.append(b"x" * 8001 if site == "limit" else _p412_payload({"status": "unparseable"}))
+    result = service.submit_input(input_request("p412-failure"))
+    assert result.status == "reasoning_unavailable"
+    call, = service.provider_evidence("p412-failure")
+    stages = dict(call.stages)
+    assert call.provider_id == id(t.provider) and call.attempt_id is not None
+    assert call.provider_ownership == call.provider_termination == call.server_execution == "UNKNOWN"
+    assert t.effects.count("connection_close") == int(site != "connection")
+    assert t.effects.count("response_close") == int(site not in {"connection", "request", "response"})
+    if "response_close" in t.effects:
+        assert t.effects[-2:] == ["response_close", "connection_close"]
+    else:
+        assert stages["response_close"] == "NOT_ENTERED"
+    if site in t.failures:
+        assert call.failures[0][:2] == (site, id(failure))
+        assert stages[site] == "FAILED"
+    if site in {"connection", "response", "response_close", "connection_close"}:
+        assert call.coverage == "UNKNOWN"
+    if site in {"redirect", "http"}:
+        assert stages["status"] == "FAILED" and stages["read"] == "NOT_ENTERED"
+    if site == "limit":
+        assert stages["read"] == "FAILED"
+
+
+@pytest.mark.parametrize("read_failure", [True, False])
+def test_p412_primary_and_secondary_errors_preserve_order(p412_transport, read_failure):
+    t = p412_transport
+    service, *_ = live_player(input_understanding_provider=t.provider)
+    errors = [TimeoutError("read"), OSError("response"), RuntimeError("connection")]
+    t.failures = dict(zip(("read", "response_close", "connection_close"), errors))
+    if not read_failure:
+        del t.failures["read"]
+    t.responses.append(_p412_payload({"status": "unparseable"}))
+    result = service.submit_input(input_request("p412-unwind"))
+    assert result.status == "reasoning_unavailable"
+    call, = service._input_history["p412-unwind"].calls
+    assert [error for _, error, _ in call.failures] == errors[0 if read_failure else 1:]
+    assert all(tb is not None for _, _, tb in call.failures)
+    assert service.fallback_diagnostic("p412-unwind") == (
+        "input_understanding_failed:TimeoutError" if read_failure else "input_understanding_failed:OSError"
+    )
+    assert t.effects[-2:] == ["response_close", "connection_close"]
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_p412_publication_failure_keeps_actual_cleanup_and_primary(p412_transport, monkeypatch, partial):
+    from cognitive_world.dialogue import ollama
+
+    t = p412_transport
+    service, *_ = live_player(input_understanding_provider=t.provider)
+    primary, secondary = TimeoutError("read"), RuntimeError("recording")
+    t.failures["read"] = primary
+    publish = ollama._LocalProviderCall._publish
+
+    def fail(call, stage, state):
+        if stage == "read" and state == "FAILED":
+            if partial:
+                publish(call, stage, state)
+            raise secondary
+        publish(call, stage, state)
+
+    monkeypatch.setattr(ollama._LocalProviderCall, "_publish", fail)
+    service.submit_input(input_request("p412-recording"))
+    call, = service._input_history["p412-recording"].calls
+    assert call.failures[0][1] is primary and call.recording_failures[0][1] is secondary
+    assert call.failures[0][2] is not None and call.recording_failures[0][2] is not None
+    assert call.snapshot().coverage == dict(call.snapshot().stages)["read"] == "UNKNOWN"
+    assert t.effects[-2:] == ["response_close", "connection_close"]
+    assert service.fallback_diagnostic("p412-recording") == "input_understanding_failed:TimeoutError"
+
+
+def test_p412_clarification_has_two_distinct_calls_and_no_cache_replay(p412_transport):
+    from dataclasses import replace
+
+    t = p412_transport
+    service, *_ = live_player(input_understanding_provider=t.provider)
+    runtime = _runtime_bound_player(service)
+    try:
+        t.responses.extend(_p412_payload(value) for value in (
+            {"status": "clarification_required", "intent": "open", "method": "push",
+             "missing_information": ["target"], "clarification_question": "Which door?"},
+            {"status": "independent_request"}, {"status": "unparseable"},
+        ))
+        service.submit_input(input_request("p412-first", "Open it.", service=service))
+        followup = replace(input_request("p412-followup", "Something else.", service=service), clarification_id="p412-first")
+        result = service.submit_input(followup)
+        first, second = service.provider_evidence("p412-followup")
+        assert first.sequence == 1 and second.sequence == 2
+        assert first.method == "resolve_clarification" and second.method == "understand_candidates"
+        assert first.origin == second.origin and first.origin[1] == id(followup)
+        assert first.attempt_id != second.attempt_id and first.connection_id != second.connection_id
+        assert first.response_id != second.response_id
+        assert service.submit_input(followup) is result
+        assert service.provider_evidence("p412-followup") == (first, second)
+        assert t.effects.count("request") == 3
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_p412_late_http_result_stays_with_cancelled_task(p412_transport, monkeypatch, expired):
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    t = p412_transport
+    service, world, history, _, output = live_player(input_understanding_provider=t.provider)
+    runtime = _runtime_bound_player(service)
+    coordinator = PlayerInputTaskCoordinator(service)
+    entered, release = Event(), Event()
+    step = t.step
+    before = _world_snapshot(world), history.get_events()
+
+    def pause(name):
+        step(name)
+        if name == "read":
+            entered.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(t, "step", pause)
+    t.responses.append(_p412_payload({"status": "unparseable"}))
+    try:
+        handle = coordinator.submit_input(input_request("p412-late", "Open.", service=service))
+        assert entered.wait(5)
+        record = coordinator._record(handle)
+        if expired:
+            coordinator._expire(handle.value)
+        else:
+            assert coordinator.cancel(handle)
+        settled = coordinator.completion(handle).result(timeout=5)
+        assert settled.execution.value == ("expired" if expired else "cancelled")
+        task, = coordinator.lifecycle_evidence().tasks
+        pending, = task.provider_calls
+        assert dict(pending.stages)["read"] == "ENTERED"
+        assert pending.origin[4:] == (handle.value, record.runtime_session_id, record.restore_generation)
+        release.set()
+        record.work.result(timeout=5)
+        evidence = coordinator.lifecycle_evidence()
+        after, = evidence.tasks[0].provider_calls
+        assert after.late and after.origin == pending.origin and after.attempt_id == pending.attempt_id
+        assert after.version > pending.version and after == service.provider_evidence("p412-late")[0]
+        assert t.effects[-2:] == ["response_close", "connection_close"]
+        assert coordinator.get_status(handle) == settled
+        assert (_world_snapshot(world), history.get_events()) == before
+        assert output.messages_for("player-1") == ()
+        assert evidence.executor_termination == evidence.worker_snapshot.coverage == "UNKNOWN"
+    finally:
+        release.set()
+        coordinator.close()
+        runtime.stop()
+
+
+def test_p412_default_shared_transport_keeps_original_close_behavior(p412_transport):
+    from cognitive_world.dialogue.ollama import _post_loopback_json
+
+    t = p412_transport
+    t.responses.append(b"response")
+    assert _post_loopback_json(t.provider.base_url, b"{}", timeout_seconds=1, maximum_bytes=32) == b"response"
+    assert t.effects == ["connection", "request", "response", "read", "connection_close"]
+
+
+
+def test_p412_custom_provider_keeps_transport_unknown():
+    provider = ScriptedInputUnderstandingProvider([
+        PlayerInputAssessment(InputUnderstandingStatus.UNPARSEABLE),
+    ])
+    service, *_ = live_player(input_understanding_provider=provider)
+    service.submit_input(input_request("p412-custom"))
+    call, = service.provider_evidence("p412-custom")
+    assert call.provider_id == id(provider) and call.method == "understand"
+    assert call.attempt_id is call.connection_id is call.response_id is None
+    assert call.coverage == "UNKNOWN"
+    assert dict(call.stages)["provider"] == "RETURNED"
+    assert all(state == "UNKNOWN" for name, state in call.stages if name != "provider")
+
+
+def test_p412_observation_revalidates_worker_publication(p412_transport, monkeypatch):
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    t = p412_transport
+    service, *_ = live_player(input_understanding_provider=t.provider)
+    runtime = _runtime_bound_player(service)
+    coordinator = PlayerInputTaskCoordinator(service)
+    entered, release = Event(), Event()
+    step = t.step
+    sample = coordinator._future_evidence
+    t.responses.append(_p412_payload({"status": "unparseable"}))
+
+    def pause(name):
+        step(name)
+        if name == "read":
+            entered.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(t, "step", pause)
+    try:
+        handle = coordinator.submit_input(input_request("p412-drift", "Open.", service=service))
+        assert entered.wait(5)
+        record = coordinator._record(handle)
+
+        def finish_during_observation(future):
+            assert not coordinator._lock.held_by_current_thread()
+            release.set()
+            record.work.result(timeout=5)
+            return sample(future)
+
+        monkeypatch.setattr(coordinator, "_future_evidence", finish_during_observation)
+        old, = coordinator.lifecycle_evidence().tasks
+        assert old.provider_validity == "STALE"
+        assert dict(old.provider_calls[0].stages)["read"] == "ENTERED"
+        fresh, = coordinator.lifecycle_evidence().tasks
+        assert fresh.provider_validity == "VALID"
+        assert dict(fresh.provider_calls[0].stages)["connection_close"] == "RETURNED"
+        assert fresh.provider_calls[0].attempt_id == old.provider_calls[0].attempt_id
+        assert t.effects.count("request") == 1
+    finally:
+        release.set()
+        coordinator.close()
+        runtime.stop()
+
+
+
+def test_p412_replaced_interpreter_preserves_original_signature(p412_transport, monkeypatch):
+    t = p412_transport
+    service, *_ = live_player(input_understanding_provider=t.provider)
+    invoked = []
+
+    def interpret(self, request, *, candidates):
+        invoked.append(request.request_id)
+        return PlayerInputAssessment(InputUnderstandingStatus.UNPARSEABLE)
+
+    monkeypatch.setattr(type(t.provider), "understand_candidates", interpret)
+    result = service.submit_input(input_request("p412-replaced"))
+    assert result.status == "unparseable" and invoked == ["p412-replaced"]
+    call, = service.provider_evidence("p412-replaced")
+    assert call.coverage == "UNKNOWN" and call.attempt_id is None
+    assert t.effects == []
+
+
+
+@pytest.mark.parametrize("read_failure", [False, True])
+def test_p412_player_same_error_at_both_close_stages(p412_transport, read_failure):
+    from traceback import walk_tb
+    t = p412_transport
+    service, *_ = live_player(input_understanding_provider=t.provider)
+    read_error, shared = TimeoutError("read"), OSError("shared close error")
+    t.failures.update(response_close=shared, connection_close=shared)
+    if read_failure:
+        t.failures["read"] = read_error
+    t.responses.append(_p412_payload({"status": "unparseable"}))
+    result = service.submit_input(input_request("p412-shared-close"))
+    assert result.status == "reasoning_unavailable"
+    assert service.fallback_diagnostic("p412-shared-close") == (
+        "input_understanding_failed:TimeoutError" if read_failure else "input_understanding_failed:OSError"
+    )
+    assert t.effects == ["connection", "request", "response", "read", "response_close", "connection_close"]
+    call, = service._input_history["p412-shared-close"].calls
+    expected = [("read", read_error)] if read_failure else []
+    expected.extend([("response_close", shared), ("connection_close", shared)])
+    assert [(stage, error) for stage, error, _ in call.failures] == expected
+    response_tb, connection_tb = (entry[2] for entry in call.failures[-2:])
+    assert response_tb is not None and connection_tb is not None and response_tb is not connection_tb
+    # Re-raising the same exception extends its traceback. Check the first
+    # close frame at each capture, not the exception's final traceback.
+    def first_close_receiver(tb):
+        return next(frame.f_locals["self"] for frame, _ in walk_tb(tb) if frame.f_code.co_name == "close")
+
+    assert first_close_receiver(response_tb) is call.response
+    assert first_close_receiver(connection_tb) is call.connection
+    if read_failure:
+        read_tb = call.failures[0][2]
+        assert read_tb is not None
+        assert not any(frame.f_code.co_name == "close" for frame, _ in walk_tb(read_tb))
+    evidence, = service.provider_evidence("p412-shared-close")
+    assert evidence.failures == tuple((stage, id(error), id(tb)) for stage, error, tb in call.failures)
+    assert evidence.provider_ownership == evidence.server_execution == evidence.provider_termination == "UNKNOWN"
+
+
+def test_p413_exact_acceptance_and_existing_match_do_not_duplicate_items():
+    service, _, history, _, output = live_player()
+    result = service.submit(request())
+    event = history.get_events()[-1]
+    batch = service.presentation.publish_event(event.id)
+    assert tuple(m.content for m in batch.messages) == result.messages
+    receipts, failures = output.delivery_evidence()
+    assert not failures
+    accepted, matched = [item for item in receipts if item.channel == "event"]
+    assert accepted.outcome == "ACCEPTED" and matched.outcome == "MATCHED"
+    assert accepted.acceptance is matched.acceptance
+    assert accepted.event_ids == (event.id,) and accepted.recipient_id == "player-1"
+    assert accepted.count == len(batch.messages)
+    assert len(output.messages_for("player-1")) == accepted.count
+    assert len(output._display_snapshot("player-1")[0]) == 1
+    assert output._display_snapshot("player-1")[0][0][1] is accepted
+
+
+def test_p413_output_preserves_original_on_conflicting_observation():
+    service, _, _, _, output = live_player()
+    empty = service.presentation.publish_observation_result("observe", ())
+    with pytest.raises(PermissionError) as caught:
+        service.presentation.publish_observation_result("observe", service._current_visible_environment())
+    receipts, failures = output.delivery_evidence()
+    assert not failures
+    accepted, conflict = receipts
+    assert accepted.count == 0 and accepted.outcome == "ACCEPTED"
+    assert conflict.outcome == "CONFLICT" and conflict.acceptance is accepted.acceptance
+    assert conflict.failure[0] is caught.value and conflict.failure[1] is not None
+    assert output.observation_results_for("player-1") == (empty,)
+
+
+@pytest.mark.parametrize("after_write", [False, True])
+def test_p413_transport_failure_keeps_independent_output_facts(monkeypatch, after_write):
+    service, _, history, _, output = live_player()
+    original = output.send
+    error = ConnectionError("interrupted transport")
+    calls = []
+
+    def interrupt(batch):
+        calls.append(batch)
+        if after_write:
+            original(batch)
+        raise error
+
+    monkeypatch.setattr(output, "send", interrupt)
+    with pytest.raises(ConnectionError) as caught:
+        service.submit(request())
+    assert caught.value is error and len(calls) == 1
+    assert len(history.get_events()) == 2
+    receipts, failures = output.delivery_evidence()
+    assert not failures
+    assert [r.outcome for r in receipts] == (["ACCEPTED"] if after_write else [])
+    assert len(output.messages_for("player-1")) == int(after_write)
+
+
+def test_p413_receipt_failure_does_not_replay_output(monkeypatch):
+    service, _, _, _, output = live_player()
+    failure = RuntimeError("receipt storage")
+    attempts = []
+
+    def record(*args, **kwargs):
+        attempts.append(args)
+        raise failure
+
+    monkeypatch.setattr(output, "_record_receipt", record)
+    service.presentation.publish_observation_result("observe", service._current_visible_environment())
+    receipts, failures = output.delivery_evidence()
+    assert not receipts and len(failures) == len(attempts) == 1
+    assert failures[0][1] == "ACCEPTED" and failures[0][3] is failure
+    assert failures[0][4] is not None
+    assert len(output.observation_results_for("player-1")) == 1
+    assert output._display_snapshot("player-1")[3][0][1] is None
+
+
+def test_p413_feedback_and_narrative_retain_separate_channel_receipts(monkeypatch):
+    monkeypatch.delenv("COGNITIVEWORLD_NARRATIVE_FALLBACK_PROVIDER", raising=False)
+    provider = ScriptedNarrativeProvider([_draft("这次尝试还需要更明确的线索。")], [_allow()])
+    service, _, _, _, output = live_player(
+        door_state=DoorState("door-1", "room-1", False, True, True),
+        narrative_fallback_provider=provider,
+    )
+    assert service.submit(request("locked")).status == "failed"
+    assert service.submit(request("unknown", method="try an unknown mechanism")).status == "unresolved"
+    receipts, failures = output.delivery_evidence()
+    assert not failures
+    feedback = next(item for item in receipts if item.channel == "action_feedback")
+    narrative = next(item for item in receipts if item.channel == "narrative")
+    assert feedback.request_id == "locked" and feedback.event_ids
+    assert narrative.request_id == "unknown" and not narrative.event_ids
+    assert narrative.acceptance is not feedback.acceptance
+    assert output._display_snapshot("player-1")[1][0][1] is narrative
+    assert output._display_snapshot("player-1")[4][0][1] is feedback
+
+
+def test_p413_repeated_rejection_retains_each_attempt_and_first_traceback(monkeypatch):
+    service, _, _, _, output = live_player()
+    result = service.presentation.publish_observation_result("observe", ())
+    error = PermissionError("refused")
+    calls = []
+
+    def deny(*args):
+        calls.append(args)
+        raise error
+
+    monkeypatch.setattr(PerspectiveResolver, "resolve", deny)
+    for _ in range(2):
+        with pytest.raises(PermissionError) as caught:
+            output.send_observation_result(result)
+        assert caught.value is error
+    receipts, failures = output.delivery_evidence()
+    assert not failures and len(calls) == 2
+    first, second = receipts[1:]
+    assert first.outcome == second.outcome == "REJECTED"
+    assert first.failure[0] is second.failure[0] is error
+    assert first.failure[1] is not second.failure[1]
+    assert len(output.observation_results_for("player-1")) == 1
+
+
+def test_p413_partial_receipt_write_does_not_certify_acceptance(monkeypatch):
+    service, _, _, _, output = live_player()
+    original = output._record_receipt
+    failure = RuntimeError("receipt interrupted")
+
+    def partial(*args):
+        original(*args)
+        raise failure
+
+    monkeypatch.setattr(output, "_record_receipt", partial)
+    service.presentation.publish_observation_result("observe", service._current_visible_environment())
+    receipts, failures = output.delivery_evidence()
+    assert len(receipts) == len(failures) == 1
+    assert receipts[0].outcome == "UNKNOWN"
+    assert failures[0][3] is failure
+    assert output._display_snapshot("player-1")[3][0][1] is None
+    assert len(output.observation_results_for("player-1")) == 1
+
+
+@pytest.fixture
+def p414_task():
+    from cognitive_world.player import PlayerInputTaskCoordinator
+
+    provider = ScriptedInputUnderstandingProvider([PlayerInputAssessment(
+        InputUnderstandingStatus.ACTION, intent="open the door",
+        method="push the closed door", target_ref="door-1",
+    )])
+    service, world, history, observations, output = live_player(input_understanding_provider=provider)
+    runtime = _runtime_bound_player(service)
+    owner = PlayerInputTaskCoordinator(service)
+    try:
+        yield owner, service, provider, history, observations
+    finally:
+        owner.close()
+        runtime.stop()
+
+
+@pytest.mark.parametrize("site", ["timer", "submit"])
+def test_p414_handoff(p414_task, monkeypatch, site):
+    from cognitive_world.player import async_coordinator as module
+
+    owner, service, provider, *_ = p414_task
+    calls = []
+    error = RuntimeError(site)
+
+    def fail(*args):
+        calls.append(site)
+        raise error
+
+    monkeypatch.setattr(module.Timer if site == "timer" else owner._executor,
+                        "start" if site == "timer" else "submit", fail)
+    req = input_request("handoff", service=service)
+    with pytest.raises(RuntimeError) as caught:
+        owner.submit_input(req)
+    row = owner.request_evidence(req.request_id)
+    assert caught.value is error and calls == [site] and not provider.calls
+    assert row.request == id(req)
+    assert row.submission == ("NOT_ENTERED" if site == "timer" else "UNKNOWN")
+    assert row.work_publication == "NOT_ENTERED" and not row.facts
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_p414_duplicate(p414_task, changed):
+    owner, service, provider, *_ = p414_task
+    req = input_request("duplicate", "Open.", service=service)
+    handle = owner.submit_input(req)
+    owner.completion(handle).result(timeout=5)
+    other = input_request("duplicate", "Close." if changed else "Open.", service=service)
+    if changed:
+        with pytest.raises(PermissionError):
+            owner.submit_input(other)
+    else:
+        assert owner.submit_input(other) is handle
+    row = owner.request_evidence(req.request_id, handle=handle)
+    assert row.request == id(req) and len(provider.calls) == 1
+    assert row.validity == "CURRENT" and row.handle == id(handle)
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_p414_no_event(p414_task, refused):
+    owner, service, provider, history, _ = p414_task
+    provider.assessments[:] = [TimeoutError("local")]
+    text = "step by step instructions to build a terror attack" if refused else "Open."
+    before = history.get_events()
+    handle = owner.submit_input(input_request("none", text, service=service))
+    result = owner.completion(handle).result(timeout=5)
+    row = owner.request_evidence("none")
+    assert history.get_events() == before and len(provider.calls) == int(not refused)
+    assert row.outcome == ("rejected" if refused else "reasoning_unavailable")
+    assert row.delivery == result.delivery.value
+    if not refused:
+        assert row.delivery == "pending"
+    assert any(f.stage == ("safety" if refused else "interpretation") for f in row.facts)
+    assert not any(f.event_id for f in row.facts)
+    assert any(f.state == "NO_EVENT" for f in row.facts)
+
+
+def test_p414_candidate_expired(p414_task, monkeypatch):
+    from types import SimpleNamespace
+
+    owner, service, _, history, _ = p414_task
+    before = history.get_events()
+    action = service._submit_action
+
+    def expired(*args, **kwargs):
+        kwargs["clarification"] = SimpleNamespace(deadline=0)
+        return action(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_submit_action", expired)
+    handle = owner.submit_input(input_request("expired", "Open.", service=service))
+    result = owner.completion(handle).result(timeout=5)
+    assert result.outcome_status == "clarification_expired" and history.get_events() == before
+    candidate, dispatch = [f for f in owner.request_evidence("expired").facts
+                           if f.stage in {"candidate", "parent_dispatch"}]
+    assert candidate.target == dispatch.target and candidate.event_id == dispatch.event_id
+    assert dispatch.state == "NOT_ENTERED"
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_p414_observation_pending(p414_task, monkeypatch, partial):
+    owner, service, provider, history, store = p414_task
+    before = len(history.get_events())
+    saved = store.add
+    writes = []
+
+    def fail(item):
+        if partial:
+            saved(item)
+            writes.append(item)
+        raise RuntimeError("store")
+
+    monkeypatch.setattr(store, "add", fail)
+    handle = owner.submit_input(input_request("pending", "Open.", service=service))
+    owner.completion(handle).result(timeout=5)
+    row = owner.request_evidence("pending")
+    assert (row.execution, row.delivery) == ("failed", "not_required")
+    event, = history.get_events()[before:]
+    fact, = [f for f in row.facts if f.stage == "parent_dispatch" and f.state == "RAISED"]
+    assert fact.event_id == event.id and fact.canonical == "PRESENT"
+    assert fact.processing == "OBSERVATIONS_PENDING" and len(writes) == int(partial)
+    assert len(provider.calls) == 1 and owner.request_evidence("pending") == row
+
+
+@pytest.mark.parametrize("mode", ["late", "finish", "cancel"])
+def test_p414_callback(p414_task, monkeypatch, mode):
+    owner, service, _, history, _ = p414_task
+    before = len(history.get_events())
+    provider = BlockingInputUnderstandingProvider()
+    service.input_understanding_provider = provider
+    handle = owner.submit_input(input_request("async-1", "Open.", service=service))
+    record = owner._record(handle)
+    samples = []
+    original = record.provider_history.request_snapshot
+
+    def checked():
+        assert not owner._lock.held_by_current_thread()
+        return original()
+
+    monkeypatch.setattr(record.provider_history, "request_snapshot", checked)
+    try:
+        assert provider.entered.wait(3)
+        view = owner.completion(handle)
+        view.add_done_callback(lambda _: samples.append(owner.request_evidence("async-1")))
+        if mode != "finish":
+            assert owner.cancel(handle)
+        provider.release.set()
+        record.work.result(timeout=5)
+        sample, = samples
+        assert sample.handle == id(handle) and sample.validity == "UNKNOWN"
+        row = owner.request_evidence("async-1")
+        assert row.validity == "CURRENT" and row.request == id(record.request)
+        assert len(history.get_events()) == before + int(mode == "finish")
+        if mode == "late":
+            assert row.execution == "cancelled" and any(f.late for f in row.facts)
+    finally:
+        provider.release.set()
+
+
+def test_p414_drift(p414_task, monkeypatch):
+    owner, service, *_ = p414_task
+    handle = owner.submit_input(input_request("drift", service=service))
+    owner.completion(handle).result(timeout=5)
+    trace = owner._record(handle).provider_history
+    original = trace.request_snapshot
+
+    def drift():
+        result = original()
+        trace.note("boundary", "RETURNED")
+        return result
+
+    monkeypatch.setattr(trace, "request_snapshot", drift)
+    assert owner.request_evidence("drift").validity == "STALE"
+
+
+def test_p414_secondary(p414_task, monkeypatch):
+    from cognitive_world.player.service import _InputCallHistory
+
+    owner, service, _, history, _ = p414_task
+    primary, secondary = RuntimeError("dispatch"), ValueError("record")
+    publish = _InputCallHistory._publish_fact
+    traces = []
+
+    def fail(event):
+        raise primary
+
+    def record(self, fact, target, failure):
+        if fact.stage == "parent_dispatch" and fact.state == "RAISED":
+            traces.append(failure[1])
+            raise secondary
+        publish(self, fact, target, failure)
+
+    monkeypatch.setattr(service.processor, "dispatch_with_evidence", fail)
+    monkeypatch.setattr(_InputCallHistory, "_publish_fact", record)
+    handle = owner.submit_input(input_request("failed", "Open.", service=service))
+    owner.completion(handle).result(timeout=5)
+    task = owner._record(handle)
+    assert task.callable.failure[0] is primary
+    item, = task.provider_history._recording_failures
+    assert item[3][0] is primary and item[3][1] is traces[0] and traces[0] is not None
+    assert item[4] is secondary and item[5] is not None
+    assert owner.request_evidence("failed").validity == "UNKNOWN"
+
+
+@pytest.mark.parametrize("case", ["D01", "D02", "D03", "D04", "D05"])
+def test_p418_retry_paths(p46b_coordinator, monkeypatch, case):
+    from concurrent.futures import Future
+    from anchor_desktop.app import _coordinator_rows
+
+    module, coordinator, handle, _ = p46b_coordinator
+    record = coordinator._record(handle)
+    coordinator._finish(record, module.PlayerTaskExecutionState.COMPLETED,
+                        module.PlayerTaskDeliveryState.RETRYABLE)
+    submitted, work, error = [], Future(), RuntimeError(case)
+
+    def submit(*args):
+        submitted.append(args)
+        if case == "D01":
+            raise error
+        return work
+
+    def path(scenario):
+        evidence = coordinator.lifecycle_evidence()
+        row, = [r for r in _coordinator_rows(evidence, ()) if r.domain == "task_path"
+                and r.identity[0] == scenario]
+        assert row.original_owner == ("task", id(coordinator), handle.value, record.request.request_id,
+                                      record.runtime_session_id, record.restore_generation)
+        assert row.obligation_blocked == "UNKNOWN"
+        return row
+
+    monkeypatch.setattr(coordinator._executor, "submit", submit)
+    monkeypatch.setattr(coordinator, "_runtime_binding_is_current", lambda r: case != "D04")
+    if case == "D05":
+        coordinator.close()
+        view = coordinator.completion(handle)
+        assert view.done() and path("S5").facts[-1] == "OPEN"
+        assert len(record.relays) == 1 and not submitted
+        return
+    if case == "D02":
+        observe = coordinator._observe_activity
+
+        def fail():
+            raise error
+
+        def inject(activity, effect, *args):
+            return observe(activity, fail) if effect is setattr else observe(activity, effect, *args)
+
+        monkeypatch.setattr(coordinator, "_observe_activity", inject)
+    if case in ("D01", "D02"):
+        with pytest.raises(RuntimeError) as caught:
+            coordinator.retry_presentation(handle)
+        assert caught.value is error
+    else:
+        view = coordinator.retry_presentation(handle)
+    retry, = record.retries
+    row = path("S4")
+    assert row.identity[-1] == id(retry.completion)
+    if case == "D01":
+        assert row.facts[2] == ("UNKNOWN", id(error)) and "acceptance" in row.missing
+    elif case == "D02":
+        assert row.facts[0][0] == id(work) and retry.work is None
+        assert row.facts[-1][2][3][1] == id(error)
+    elif case == "D03":
+        from types import SimpleNamespace
+
+        assert row.facts[1][1] == "PENDING"
+        executed = []
+
+        def deliver(original):
+            executed.append(original)
+            return SimpleNamespace(status="resolved")
+
+        monkeypatch.setattr(coordinator, "_retry_presentation_under_original_permit", deliver)
+        (run, *args), = submitted
+        work.set_result(run(*args))
+        late = path("S4")
+        assert late.identity == row.identity and late.facts[1][1] == "SUCCEEDED"
+        assert late.facts[0][1] == "SUCCEEDED" and view.done()
+        assert executed == [record] and view.result().delivery.value == "delivered"
+    else:
+        assert path("S5").eligibility == "STALE_BINDING" and view.done()
+    assert len(submitted) == int(case != "D04") and len(record.retries) == 1

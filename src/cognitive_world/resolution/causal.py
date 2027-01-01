@@ -151,6 +151,37 @@ class ActionInterpreter:
 
     def proposal_fingerprint(self, proposal: ActionProposal, *, actor_id: str | None = None) -> str:
         """Validate and fingerprint all proposal content used by a step plan."""
+        if 'decision_schema_version' in proposal.metadata:
+            from cognitive_world.decision.selection_context import SelectionContext
+            from cognitive_world.decision.diagnostics import canonical as jcs
+            from cognitive_world.decision.autonomous import CandidateExtension
+            context = getattr(proposal, '_selection_context', None)
+            if (type(proposal.metadata['decision_schema_version']) is not int
+                    or proposal.metadata['decision_schema_version'] != 1 or type(context) is not SelectionContext):
+                raise PermissionError('missing or invalid v1 decision context')
+            context.__post_init__()
+            diagnostic = context.diagnostics
+            if (diagnostic.proposal_id != proposal.proposal_id or diagnostic.owner_id != proposal.agent_id
+                    or diagnostic.selected_candidate_id != proposal.metadata.get('selected_candidate_id')
+                    or diagnostic.sha256_hex != proposal.metadata.get('diagnostic_digest')
+                    or diagnostic.selection_context_digest != proposal.metadata.get('selection_context_digest')):
+                raise PermissionError('conflicting v1 proposal/diagnostic association')
+            params = proposal.parameters
+            extension = params.get('domain_payload')
+            if type(extension) is CandidateExtension:
+                extension.__post_init__()
+                # Typed source payload remains complete in the signed B3 context.
+                # It grants no new ordinary Attempt parameter type or capacity.
+                params['domain_payload'] = extension.sha256_hex
+            projection = ActionProposal(proposal.proposal_id, proposal.agent_id, proposal.action_type,
+                proposal.target_refs, params, proposal.reasoning_refs, proposal.metadata)
+            checked, targets, metadata, refs = _validated_proposal_parts(projection, actor_id)
+            payload = jcs({'proposal_id': proposal.proposal_id, 'agent_id': proposal.agent_id,
+                'action_type': proposal.action_type, 'target_refs': targets, 'parameters': checked,
+                'reasoning_refs': refs, 'metadata': metadata})
+            if len(payload) > 12_000:
+                raise ValueError('proposal content exceeds the trusted input bound')
+            return sha256(payload).hexdigest()
         params, target_refs, metadata, reasoning_refs = _validated_proposal_parts(proposal, actor_id)
         snapshot = {
             "proposal_id": proposal.proposal_id,

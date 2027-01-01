@@ -55,23 +55,40 @@ def _save(manager, runtime):
 
 
 def _deliver(runtime, event_id):
-    runtime.event_processor.register_handler("dialogue_input", DialogueInputHandler())
-    tick = runtime.context.clock.current_time
-    event = SystemEventFactory().create(
-        event_id=event_id, event_type="dialogue_input", timestamp=str(tick),
-        simulation_tick=tick, participants=["npc-a", "npc-b"],
-        cause="trusted-host-delivery", changes=[{"utterance": event_id}],
-        metadata={"sender_id": "npc-a", "recipient_id": "npc-b", "location_id": "room"},
-    )
+    from cognitive_world.cognition.runtime import CognitionState
+    from cognitive_world.cognition.action_expectation import selection_scope
+    from cognitive_world.decision import AgentDecision
+    from cognitive_world.decision.context import DecisionContext
+    from cognitive_world.decision.autonomous import ActionCandidate
+    from cognitive_world.dialogue.npc import NpcDialogueService, NPC_COMMUNICATION_STRATEGY
+    service=runtime.npc_dialogue_service or NpcDialogueService(runtime.context,runtime.event_processor,
+        runtime.write_fence,runtime.agent_action_loop.agent_turn.cognitive_runtime)
+    runtime.agent_action_loop.agent_turn.write_fence=runtime.write_fence
+    for actor in runtime.context.agent_registry.all_agents():
+        runtime.cognition_context_provider(actor).bind_write_fence(runtime.write_fence)
+    text='I am sending a neutral test message. '+event_id.encode('utf-8').hex()
+    candidate=ActionCandidate('l1-fixture:'+event_id,'npc-a',None,'Communicate','agent:npc-b',text,
+        (),(),(),(),'A message is delivered.',(),0.,0.,1.,('private-source',),NPC_COMMUNICATION_STRATEGY)
     with runtime.write_fence.operation():
-        runtime.event_processor.dispatch_with_evidence(event)
-    return event
+        agent=runtime.context.agent_registry.get('npc-a')
+        cognition=runtime.cognition_context_provider(agent)
+        cognition.bind_write_fence(runtime.write_fence)
+        with selection_scope(runtime.event_processor.action_expectations):
+            proposal=AgentDecision().propose_from_candidates(
+                DecisionContext(CognitionState('npc-a'),beliefs=tuple(cognition.get_beliefs())),(candidate,))
+        delivery=service.deliver_selected(agent,proposal,cognition,runtime.context.clock.capture())
+    return runtime.context.event_history.get_event(delivery.event_id)
 
 
 def _reissue(runtime, event_id):
     history = runtime.context.event_history
     event = history.get_event(event_id)
-    evidence = history.get_processing_evidence(event_id)
+    if event is None:
+        # Some crash scripts use the authored message label, while production
+        # NPC Event identity is derived from its actual selected Proposal.
+        event=next(e for e in history.get_events() if e.type=='dialogue_input'
+                   and e.changes==[{'utterance':'I am sending a neutral test message. '+event_id.encode('utf-8').hex()}])
+    evidence = history.get_processing_evidence(event.id)
     issued = ObservationGenerator().generate_authorized(event, evidence, observer_id="npc-b")
     assert len(issued) == 1 and issued[0].has_trusted_provenance()
     runtime.context.observation_store.add(issued[0])

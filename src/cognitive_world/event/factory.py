@@ -18,6 +18,7 @@ class EventFactory:
 
     life_authority: object | None = field(default=None, repr=False, kw_only=True)
     relationship_authority: object | None = field(default=None, repr=False, kw_only=True)
+    action_expectations: object | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.safety_governance, UniversalSafetyGovernance):
@@ -66,6 +67,12 @@ class EventFactory:
         metadata = deepcopy(resolution_result.metadata)
         timestamp = metadata.pop("timestamp", "")
         simulation_tick = metadata.pop("simulation_tick", None)
+        if simulation_tick is None:
+            from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
+            from cognitive_world.player.action_source import current_player_tick
+            simulation_tick = (self.action_expectations.clock.current_time
+                if action_expectation_id is not None and type(self.action_expectations) is ActionExpectationIssuer
+                else current_player_tick())
         if simulation_tick is not None and (
             isinstance(simulation_tick, bool)
             or not isinstance(simulation_tick, int)
@@ -142,12 +149,35 @@ class EventFactory:
         origin = (1, snapshot[0], actor_id, action_type,
                   operation if type(operation) is str else None,
                   attempt_fingerprint, simulation_tick)
-        event._issue_source_receipt("resolution", live_resolution_origin=origin)
+        event._issue_source_receipt("resolution", live_resolution_origin=origin,
+                                    live_resolution_success=resolution_result.success)
+        if action_expectation_id is not None:
+            from cognitive_world.cognition.action_expectation import ActionExpectationIssuer
+            if type(self.action_expectations) is not ActionExpectationIssuer:
+                raise PermissionError('formal action requires its canonical B3 issuer')
+            event._action_execution_receipt = self.action_expectations.authorize_resolution_event(
+                resolution_result, event, action_expectation_id)
+        else:
+            from cognitive_world.player.action_source import capture_player_event
+            receipt = capture_player_event(resolution_result, event)
+            if receipt is None:
+                from cognitive_world.runtime.host_take import capture_host_take_event
+                receipt = capture_host_take_event(resolution_result, event)
+            if receipt is not None:
+                event._action_execution_receipt = receipt
+        from cognitive_world.runtime.host_physical import capture_host_physical_event
+        physical_receipt = capture_host_physical_event(
+            resolution_result, event, getattr(event, '_action_execution_receipt', None))
+        if physical_receipt is not None:
+            event._action_execution_receipt = physical_receipt
         validate_live_resolution_entry(event, self.life_authority, self.relationship_authority)
+        from dataclasses import replace
+        from cognitive_world.resolution.write_set import bind
+        event._source_receipt = replace(event._source_receipt, expected_write=bind(event, self))
         return event
 
 
-def validate_live_resolution_entry(event: Event, life_authority=None, relationship_authority=None) -> None:
+def validate_live_resolution_entry(event: Event, life_authority=None, relationship_authority=None, *, processor=None) -> None:
     """Live source authority, distinct from verification of committed history."""
     from cognitive_world.resolution.life import validate_entry
     validate_entry(event, life_authority)
@@ -176,6 +206,39 @@ def validate_live_resolution_entry(event: Event, life_authority=None, relationsh
             raise PermissionError("live take owner differs from the confirmed Attempt")
     elif "take_adjudication_context" in event.metadata:
         raise PermissionError("take context does not identify the confirmed live operation")
+    receipt = getattr(event, '_action_execution_receipt', None)
+    from cognitive_world.player.action_source import _PlayerActionReceipt, validate_player_event
+    from cognitive_world.runtime.host_take import _TakeReceipt, HostTakeService
+    from cognitive_world.runtime.host_physical import _PhysicalReceipt, HostPhysicalService
+    if type(receipt) is _PlayerActionReceipt:
+        validate_player_event(event, receipt, processor)
+    elif type(receipt) is _TakeReceipt:
+        if type(receipt.service) is not HostTakeService:
+            raise PermissionError('invalid Take issuer')
+        receipt.service.validate(event, receipt, processor)
+    elif type(receipt) is _PhysicalReceipt:
+        if type(receipt.service) is not HostPhysicalService:
+            raise PermissionError('invalid physical issuer')
+        receipt.service.validate(event, receipt, processor)
+    elif receipt is not None:
+        from cognitive_world.cognition.action_expectation import _ActionExecutionReceipt, ActionExpectationIssuer
+        if type(receipt) is not _ActionExecutionReceipt or type(receipt.issuer) is not ActionExpectationIssuer:
+            raise PermissionError('invalid formal action source proof')
+        issuer = receipt.issuer
+        if processor is not None and (issuer.processor is not processor
+                or processor.action_expectations is not issuer
+                or processor.write_fence is not issuer.fence
+                or processor.world_state is not issuer.context.world_state
+                or processor.event_history is not issuer.history
+                or processor.simulation_clock is not issuer.clock):
+            raise PermissionError('action source belongs to another canonical Processor')
+        issuer.validate_resolution_event(event, receipt)
+    elif origin[3] == 'life_transition' or relation_effect:
+        # Only the exact independently signed host grants validated above qualify.
+        # Their mere presence, operation name or effect name is never sufficient.
+        pass
+    else:
+        raise PermissionError('formal action has no independently verified current execution source')
 
 
 @dataclass

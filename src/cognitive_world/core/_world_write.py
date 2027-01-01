@@ -25,6 +25,7 @@ class _ProcessorPermit:
     relationship_state: object = None
     life_write: bool = False
     take_write: bool = False
+    source_receipt: object = None
 
 
 _SEAL = object()
@@ -44,6 +45,7 @@ def permit_matches(world: object, event: Event, update: WorldUpdate) -> bool:
         and permit.event_snapshot == event._source_snapshot()
         and permit.update is update
         and permit.update_snapshot == _update_snapshot(update)
+        and permit.source_receipt is event._source_receipt
     )
 
 
@@ -112,10 +114,70 @@ def protected_writes(world, update, *, life_write=False):
 
 def validate_submission(world, event, update, processor=None):
     """Finite existing domain validators, bound to the complete submitted update."""
+    if event.has_trusted_source("resolution"):
+        if processor is None or processor.world_state is not world:
+            raise PermissionError("canonical Resolution processor required")
+        from cognitive_world.event.factory import validate_live_resolution_entry
+        # Recheck the independent live source after Handler execution as well
+        # as at entry. A missing/replaced receipt cannot remove this check.
+        validate_live_resolution_entry(event, processor.life_authority,
+                                       processor.relationship_authority, processor=processor)
+        success = event._trusted_live_resolution_success()
+        if type(success) is not bool:
+            raise PermissionError("Factory-sealed live Resolution result required")
+        if success is False and _update_snapshot(update) != _update_snapshot(
+                WorldUpdate("environment", "update", {})):
+            raise PermissionError("confirmed failure requires its complete exact update: empty world write set")
+        from cognitive_world.resolution.write_set import validate as validate_write_set
+        validate_write_set(event, world, processor, update)
     life = any(type(c) is dict and c.get("effect_type") in {"life_transition_v1", "life_transition_v2"}
                for c in event.changes[1:])
     take = update.target_id == "item_possession" or any(
         type(c) is dict and c.get("effect_type") == "item_take_v1" for c in event.changes[1:])
+    # The Factory-sealed operation detects removal/replacement of the source
+    # after the Processor's entry gate. It triggers verification, never grants
+    # permission by itself (and is neither metadata nor a declared effect).
+    origin = event._trusted_live_resolution_origin()
+    from cognitive_world.items.take import is_registered_take_operation
+    if origin is not None and is_registered_take_operation(origin[3], origin[4]):
+        if processor is None or processor.world_state is not world:
+            raise PermissionError("canonical Take processor required")
+        from cognitive_world.event.factory import validate_live_resolution_entry
+        validate_live_resolution_entry(event, processor.life_authority,
+                                       processor.relationship_authority, processor=processor)
+    from cognitive_world.runtime.host_take import HostTakeService, _TakeReceipt
+    receipt = getattr(event, "_action_execution_receipt", None)
+    if type(receipt) is _TakeReceipt:
+        if (processor is None or processor.world_state is not world
+                or type(getattr(processor, "host_take_service", None)) is not HostTakeService
+                or receipt.service is not processor.host_take_service):
+            raise PermissionError("canonical HostTake processor and installation required")
+        # A failed Take has no effect discriminator. Its live source must still
+        # constrain the complete Handler submission, not just declared effects.
+        receipt.service.validate(event, receipt, processor)
+        from cognitive_world.items.take import current_update as take_update, validate_current_adjudication
+        validate_current_adjudication(event, processor, world)
+        if receipt.result.success is True:
+            expected = take_update(event, world, processor)
+        elif receipt.result.success is False:
+            expected = WorldUpdate("environment", "update", {})
+        else:
+            raise PermissionError("HostTake requires a confirmed success or failure")
+        if _update_snapshot(expected) != _update_snapshot(update):
+            raise PermissionError("HostTake authorization requires its complete exact update")
+    from cognitive_world.runtime.host_physical import _PhysicalReceipt
+    physical = any(type(c) is dict and c.get('effect_type')=='physical_state_transition_v1'
+                   for c in event.changes[1:])
+    if physical or type(getattr(event,'_action_execution_receipt',None)) is _PhysicalReceipt:
+        if processor is None or processor.world_state is not world:
+            raise PermissionError('canonical Boolean processor required')
+        if physical:
+            from cognitive_world.physics.adapter import current_update as physical_update
+            expected=physical_update(event, world, processor.event_history)
+        else:
+            expected=WorldUpdate('environment','update',{})
+        if _update_snapshot(expected) != _update_snapshot(update):
+            raise PermissionError('Boolean authorization requires its complete exact update')
     from cognitive_world.items.relationship import EFFECT, current_update as relation_update
     relation = update.target_id == "object_relationship" or any(
         type(c) is dict and c.get("effect_type") == EFFECT for c in event.changes[1:])
@@ -132,9 +194,9 @@ def validate_submission(world, event, update, processor=None):
             from cognitive_world.resolution.life import current_update
             expected = current_update(event, world, processor.life_authority)
         else:
-            from cognitive_world.items.take import ItemTakeHandler, validate_current_adjudication
+            from cognitive_world.items.take import current_update as take_update, validate_current_adjudication
             validate_current_adjudication(event, processor, world)
-            expected = ItemTakeHandler(processor).handle_with_world_state(event, world)
+            expected = take_update(event, world, processor)
         if _update_snapshot(expected) != _update_snapshot(update):
             raise PermissionError("domain authorization does not match complete submitted write set")
     protected_writes(world, update, life_write=life)
@@ -175,6 +237,7 @@ def processor_write_scope(
         state,
         life,
         take,
+        event._source_receipt,
     )
     token = _CURRENT.set(permit)
     try:

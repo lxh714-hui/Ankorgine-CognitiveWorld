@@ -64,7 +64,7 @@ def make_dialogue(*, provider=None, decision=None, response_provider=None, expre
     registry.register(speaker)
     registry.register(listener)
     observations = ObservationStore()
-    history = EventHistory()
+    history = EventHistory(timeline_id='dialogue-fixture')
     clock = SimulationClock(4)
     context = RuntimeContext(
         clock, world, history, agent_registry=registry, observation_store=observations,
@@ -72,9 +72,11 @@ def make_dialogue(*, provider=None, decision=None, response_provider=None, expre
             "session", "player", PlayerMode.ROLEPLAY, "speaker"
         ),
     )
+    from cognitive_world.core.persistence import HmacPersistenceTrust
     processor = EventProcessor(
         world_state=world, event_history=history, simulation_clock=clock,
         agent_registry=registry, observation_store=observations,
+        persistence_trust=HmacPersistenceTrust(b'explicit-dialogue-fixture-selection-trust'),
     )
     container = CognitionContainer()
     for belief in beliefs:
@@ -90,6 +92,8 @@ def make_dialogue(*, provider=None, decision=None, response_provider=None, expre
         character, container, MemoryStore(), observation_store=observations
     )
     loop = AgentActionLoop()
+    from _selection_support import bind_selection_host
+    bind_selection_host(context, processor, loop, lambda agent: cognition)
     presentation = None
     if response_provider is not None or os.environ.get("COGNITIVEWORLD_DIALOGUE_PROVIDER") == "ollama":
         presentation = PresentationPipeline.for_runtime(

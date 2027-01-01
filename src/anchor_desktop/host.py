@@ -5,8 +5,12 @@ Canonical state and capabilities stay inside CW; callers receive projections.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import Lock
+from types import TracebackType
+from typing import NamedTuple
 from uuid import uuid4
+from weakref import ref
 
 from cognitive_world.agent import AgentActionLoop, CognitionContext
 from cognitive_world.agent.character import Character
@@ -43,12 +47,37 @@ from cognitive_world.runtime.reconstruction import (
     RuntimeDependencyResolution,
 )
 from cognitive_world.runtime.save_manager import SaveManager
-from cognitive_world.runtime.scheduler import EventScheduler
+from cognitive_world.runtime.scheduler import (
+    EventScheduler, _RuntimeSchedulerHistory, _capture_runtime_scheduler_history,
+)
 from cognitive_world.runtime.write_fence import RuntimeWriteFence
+from cognitive_world.runtime.creation_custody import (
+    retain_creation_resource, creation_resource_effect,
+    construct_creation_resource, creation_disposal_evidence, record_creation_failure,
+    acquire_creation_resource, creation_construction, record_host_construction_failure,
+    _creation_attempt_for_session,
+)
 from cognitive_world.safety.governance import UniversalSafetyGovernance
 from cognitive_world.content.runtime import ScenarioRuntimeState
 
 from .world_packages import WorldPackage
+
+
+def _record_failed_host_cleanup(error, tasks, runtime):
+    captured = record_host_construction_failure(error, record_creation_failure)
+    try:
+        if tasks is not None:
+            with creation_disposal_evidence("task_coordinator", tasks, "close", primary=error):
+                tasks.close()
+        with creation_disposal_evidence("runtime", runtime, "freeze_writes", primary=error):
+            runtime.freeze_writes()
+    except BaseException as cleanup_error:
+        # For a captured construction failure, the disposal boundary has
+        # already retained the secondary error without using the failed recorder.
+        if not captured:
+            if not isinstance(cleanup_error, Exception):
+                raise
+            record_creation_failure(cleanup_error)
 
 
 def _assemble_player_runtime(context, *, player_id, actor_id, **dependencies):
@@ -72,11 +101,69 @@ def _assemble_player_runtime(context, *, player_id, actor_id, **dependencies):
     if "write_fence" not in dependencies:
         dependencies["write_fence"] = RuntimeWriteFence()
     fence = dependencies["write_fence"]
-    runtime = object.__new__(SimulationRuntime)
-    admission = _PlayerSessionAdmission(runtime, context, fence,
-                                        installation=_SESSION_ADMISSION_INSTALLATION)
-    SimulationRuntime.__init__(runtime, context, session_admission=admission, **dependencies)
+    retain_creation_resource("fence", fence)
+    retain_creation_resource("runtime_context", context)
+    with creation_construction("runtime"):
+        runtime = object.__new__(SimulationRuntime)
+        retain_creation_resource("runtime", runtime)
+        admission = _PlayerSessionAdmission(runtime, context, fence,
+                                            installation=_SESSION_ADMISSION_INSTALLATION)
+        SimulationRuntime.__init__(runtime, context, session_admission=admission, **dependencies)
+    creation_resource_effect("runtime", "initialized",
+                             (context.event_history.timeline_id, fence.restore_generation))
     return runtime
+
+
+def _install_host_take(processor, policy, actors):
+    """Trusted application composition only; no default actor scope or policy."""
+    from cognitive_world.runtime.host_take import HostTakeService, _INSTALLATION_AUTHORITY
+    if getattr(processor, 'host_take_service', None) is not None:
+        raise PermissionError('Take installation is immutable for this Runtime')
+    service = HostTakeService(processor, policy, frozenset(actors), installation=_INSTALLATION_AUTHORITY)
+    processor.host_take_service = service
+    return service
+
+
+def _install_host_physical(runtime, policy, actors, operations):
+    """Application composition: explicit finite Boolean scope; no default policy."""
+    from cognitive_world.runtime.host_physical import HostPhysicalService, _INSTALLATION
+    p = runtime.event_processor
+    if getattr(p, 'host_physical_service', None) is not None:
+        raise PermissionError('physical installation is immutable for this Runtime')
+    service = HostPhysicalService(runtime, policy, frozenset(actors), frozenset(operations),
+                                  installation=_INSTALLATION)
+    p.host_physical_service = service
+    return service
+
+
+def _install_system_dialogue(runtime,recipients,notification_kinds):
+    """Application-only finite system notification capability installation."""
+    from cognitive_world.dialogue.source import SystemDialoguePrincipal, _SYSTEM_INSTALLATION
+    from cognitive_world.dialogue.runtime import SystemNotificationHandler
+    p=runtime.event_processor
+    if p.system_dialogue_principal is not None:
+        raise PermissionError('system Dialogue already installed')
+    recipients=frozenset(recipients)
+    if any(runtime.context.agent_registry.get(recipient) is None for recipient in recipients):
+        raise PermissionError('system notification recipient is not registered')
+    principal=SystemDialoguePrincipal(runtime,recipients,frozenset(notification_kinds),installation=_SYSTEM_INSTALLATION)
+    p.system_dialogue_principal=principal
+    p.register_handler('system_notification',SystemNotificationHandler())
+    return principal
+
+
+class _SessionCloseSnapshot(NamedTuple):
+    state: str
+    coordinator_close: str
+    runtime_freeze: str
+    failure: BaseException | None
+    traceback: TracebackType | None
+
+
+@dataclass(frozen=True)
+class _SessionSchedulerHistory:
+    before_close: _RuntimeSchedulerHistory
+    after_close: _RuntimeSchedulerHistory | None = None
 
 
 @dataclass
@@ -92,9 +179,101 @@ class NewWorldSession:
     player_tasks: PlayerInputTaskCoordinator
     output: InMemoryChatOutputGateway
 
+    _close_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
+    _close_state: str = field(default="NOT_STARTED", init=False, repr=False, compare=False)
+    _coordinator_close: str = field(default="NOT_ENTERED", init=False, repr=False, compare=False)
+    _runtime_freeze: str = field(default="NOT_ENTERED", init=False, repr=False, compare=False)
+    _close_failure: BaseException | None = field(default=None, init=False, repr=False, compare=False)
+    _close_traceback: TracebackType | None = field(default=None, init=False, repr=False, compare=False)
+    _scheduler_history: _SessionSchedulerHistory | None = field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self._scheduler_runtime = self.runtime
+        attempt = _creation_attempt_for_session(self, self.runtime)
+        self._scheduler_attempt = ref(attempt) if attempt is not None else None
+
+    def _close_snapshot(self) -> _SessionCloseSnapshot:
+        with self._close_lock:
+            return _SessionCloseSnapshot(
+                self._close_state, self._coordinator_close, self._runtime_freeze,
+                self._close_failure, self._close_traceback,
+            )
+
+    def scheduler_history(self) -> _SessionSchedulerHistory | None:
+        with self._close_lock:
+            return self._scheduler_history
+
+    def _capture_scheduler_history(self) -> _RuntimeSchedulerHistory:
+        runtime = self._scheduler_runtime
+        if self.runtime is runtime:
+            evidence = _capture_runtime_scheduler_history(runtime)
+            if self.runtime is runtime:
+                return evidence
+        return _RuntimeSchedulerHistory(None, None)
+
+    def _retain_scheduler_history(self, history: _SessionSchedulerHistory) -> None:
+        with self._close_lock:
+            self._scheduler_history = history
+        if self._scheduler_attempt is not None:
+            attempt = self._scheduler_attempt()
+            if attempt is not None:
+                attempt._retain_scheduler_history(self, self._scheduler_runtime, history)
+
     def close(self) -> None:
-        self.player_tasks.close()
-        self.runtime.freeze_writes()
+        with self._close_lock:
+            if self._close_state == "IN_PROGRESS":
+                raise BlockingIOError("Session close is already in progress")
+            if self._close_state == "RETURNED":
+                return
+            failure = self._close_failure
+            if self._close_state == "NOT_STARTED":
+                self._close_state = "IN_PROGRESS"
+        if failure is not None:
+            raise failure
+
+        before_close = _RuntimeSchedulerHistory(None, None)
+        try:
+            before_close = self._capture_scheduler_history()
+            self._retain_scheduler_history(_SessionSchedulerHistory(before_close))
+        except BaseException:
+            # A diagnostic failure cannot change Close or its effect ordering.
+            pass
+
+        raised_stage = None
+        try:
+            for stage, effect in (
+                ("_coordinator_close", self.player_tasks.close),
+                ("_runtime_freeze", self.runtime.freeze_writes),
+            ):
+                with self._close_lock:
+                    setattr(self, stage, "ENTERED_PENDING")
+                try:
+                    effect()
+                except BaseException:
+                    raised_stage = stage
+                    raise
+                # If publication fails, retain ENTERED_PENDING. The effect
+                # was entered, but its outcome was not safely published.
+                with self._close_lock:
+                    setattr(self, stage, "RETURNED")
+            with self._close_lock:
+                self._close_state = "RETURNED"
+        except BaseException as error:
+            with self._close_lock:
+                self._close_failure = error
+                self._close_traceback = error.__traceback__
+                self._close_state = "FAILED"
+                if raised_stage is not None:
+                    setattr(self, raised_stage, "RAISED_UNKNOWN")
+            raise
+        finally:
+            try:
+                self._retain_scheduler_history(_SessionSchedulerHistory(
+                    before_close, self._capture_scheduler_history(),
+                ))
+            except BaseException:
+                # Keep the earlier receipt and the original Close outcome.
+                pass
 
 
 def _desktop_dependencies() -> RuntimeDependencyManifest:
@@ -204,22 +383,49 @@ def resume_saved_world(
     package: WorldPackage, *, manager: SaveManager, save_id: str,
     timeline_id: str, trust: PersistenceTrust,
     input_understanding_provider: PlayerInputUnderstandingProvider | None = None,
+    host_take_policy=None, host_take_actor_keys=(), take_policy=None,
+    system_notification_recipient_keys=(), system_notification_kinds=(),
 ) -> NewWorldSession:
     """Resume the signed original Timeline and publish only after final validation."""
     if manager.trust is not trust:
         raise PermissionError("save manager and desktop host require the same trust root")
+    retain_creation_resource("save_manager", manager)
     staged = manager.stage_cold_resume(
         save_id, timeline_id=timeline_id,
         assembler=_DesktopColdAssembler(package, trust),
         dependencies=_desktop_dependencies(),
     )
-    slot = ColdRuntimePublisher().activate(staged)
+    publisher = retain_creation_resource("publisher", ColdRuntimePublisher())
+    slot = publisher.activate(staged)
+    creation_resource_effect("slot", "published", (staged, publisher))
+    # Cold resume reads an existing Catalog; Slot publication is not a new
+    # SaveManager Catalog commit and cannot be recorded as one.
+    creation_resource_effect("save_manager", "checkpoint_selected", (save_id, timeline_id))
     runtime = slot.current
     context = runtime.context
-    output = InMemoryChatOutputGateway(context)
+    if system_notification_recipient_keys or system_notification_kinds:
+        state, = (value for value in context.world_state.facts.values() if type(value) is ScenarioRuntimeState)
+        _install_system_dialogue(runtime,
+            tuple(f'{state.world_id}:{state.instance_id}:agent:{key}' for key in system_notification_recipient_keys),
+            system_notification_kinds)
+    if take_policy is not None:
+        from cognitive_world.items.take import TakePolicy
+        if type(take_policy) is not TakePolicy:
+            raise TypeError('typed TakePolicy required')
+        runtime.event_processor.take_policy = take_policy
+    if host_take_policy is not None:
+        from cognitive_world.items.take import TakePolicy
+        if type(take_policy) is not TakePolicy:
+            raise TypeError('explicit typed TakePolicy required for host Take')
+        state, = (value for value in context.world_state.facts.values() if type(value) is ScenarioRuntimeState)
+        _install_host_take(runtime.event_processor, host_take_policy,
+            tuple(f'{state.world_id}:{state.instance_id}:agent:{key}' for key in host_take_actor_keys))
+    elif host_take_actor_keys:
+        raise PermissionError('Take actor scope requires an explicit host policy')
+    output = construct_creation_resource("output", InMemoryChatOutputGateway, context)
     tasks = None
     try:
-        service = PlayerActionService(
+        service = construct_creation_resource("player_service", PlayerActionService,
             context, runtime.event_processor, ActionPipeline(),
             ActionResolutionFlow(
                 MethodBasedResolutionEngine(world_state=context.world_state),
@@ -227,11 +433,13 @@ def resume_saved_world(
             ), output, world_id=package.world_id,
             input_understanding_provider=input_understanding_provider,
         )
+        retain_creation_resource("service_presentation", service.presentation)
         # ObservationStore is intentionally transient. Obtain a new, authorized
         # observation of current nearby mechanisms through EventProcessor; do
         # not manufacture a past Observation from the signed history alone.
         player_location = context.world_state.locations.get(context.player_session.controlled_agent_id)
         presentation = PresentationPipeline.for_runtime(context, output)
+        retain_creation_resource("presentation", presentation)
         for mechanism_id, mechanism in context.world_state.environment.items():
             location = getattr(mechanism, "interaction_location_id", None)
             if location is None:
@@ -246,23 +454,24 @@ def resume_saved_world(
                 changes=[{"environment_id": mechanism_id}],
             ))
             presentation.publish_event(event_id)
-        tasks = PlayerInputTaskCoordinator(service)
+        tasks = construct_creation_resource("task_coordinator", PlayerInputTaskCoordinator, service)
+        retain_creation_resource("task_executor", tasks._executor)
         agent_contexts = tuple(runtime.cognition_context_provider(agent)
                                for agent in context.agent_registry.all_agents())
         memory = agent_contexts[0].memory_store
         cognition = agent_contexts[0].cognition_container
-        return NewWorldSession(package, runtime, cognition, memory, agent_contexts,
+        return construct_creation_resource("session", NewWorldSession, package, runtime, cognition, memory, agent_contexts,
                                service, tasks, output)
-    except Exception:
-        if tasks is not None:
-            tasks.close()
-        runtime.freeze_writes()
+    except Exception as error:
+        _record_failed_host_cleanup(error, tasks, runtime)
         raise
 
 
 def start_new_world(
     package: WorldPackage, *, trust: PersistenceTrust,
     input_understanding_provider: PlayerInputUnderstandingProvider | None = None,
+    host_take_policy=None, host_take_actor_keys=(), take_policy=None,
+    system_notification_recipient_keys=(), system_notification_kinds=(),
 ) -> NewWorldSession:
     """Create a fresh Runtime from one validated package using existing authorities."""
 
@@ -273,10 +482,16 @@ def start_new_world(
     safety = UniversalSafetyGovernance()
     registry = ContentRegistry(ContentValidator(safety))
     registry.register(package.proposal)
-    world, cognition, agents = WorldState(), CognitionContainer(), AgentRegistry()
-    observations, memory = ObservationStore(), MemoryStore()
-    history = EventHistory(timeline_id=f"timeline:{package.world_id}:{uuid4().hex}")
-    clock, fence = SimulationClock(), RuntimeWriteFence()
+    world = acquire_creation_resource("world_state", WorldState)
+    cognition = acquire_creation_resource("cognition", CognitionContainer)
+    agents = acquire_creation_resource("agent_registry", AgentRegistry)
+    observations = acquire_creation_resource("observation_store", ObservationStore)
+    memory = acquire_creation_resource("memory_store", MemoryStore)
+    history = acquire_creation_resource(
+        "history", EventHistory, timeline_id=f"timeline:{package.world_id}:{uuid4().hex}",
+    )
+    clock = acquire_creation_resource("clock", SimulationClock)
+    fence = acquire_creation_resource("fence", RuntimeWriteFence)
     scenario = registry.scenario(package.scenario_template_id)
     instance = ContentInstantiator(registry).instantiate(
         package.scenario_template_id, f"instance:{uuid4().hex}", package.world_id,
@@ -323,6 +538,23 @@ def start_new_world(
         agent_decision=AgentDecision(),
         allow_environment_provider_discovery=False,
     )
+    if system_notification_recipient_keys or system_notification_kinds:
+        _install_system_dialogue(runtime,
+            tuple(player_key_to_instance[key].agent_id for key in system_notification_recipient_keys),
+            system_notification_kinds)
+    if take_policy is not None:
+        from cognitive_world.items.take import TakePolicy
+        if type(take_policy) is not TakePolicy:
+            raise TypeError('typed TakePolicy required')
+        processor.take_policy = take_policy
+    if host_take_policy is not None:
+        from cognitive_world.items.take import TakePolicy
+        if type(take_policy) is not TakePolicy:
+            raise TypeError('explicit typed TakePolicy required for host Take')
+        _install_host_take(processor, host_take_policy,
+            tuple(player_key_to_instance[key].agent_id for key in host_take_actor_keys))
+    elif host_take_actor_keys:
+        raise PermissionError('Take actor scope requires an explicit host policy')
     # The package installs state before the first Event. Each initial mechanism
     # becomes a real processed Observation source, never a fabricated target.
     initial_event_ids: list[str] = []
@@ -339,8 +571,8 @@ def start_new_world(
     tasks = None
     try:
         runtime.start()
-        output = InMemoryChatOutputGateway(context)
-        player_service = PlayerActionService(
+        output = construct_creation_resource("output", InMemoryChatOutputGateway, context)
+        player_service = construct_creation_resource("player_service", PlayerActionService,
             context, processor, ActionPipeline(),
             ActionResolutionFlow(
                 MethodBasedResolutionEngine(world_state=world), world_state=world,
@@ -348,18 +580,19 @@ def start_new_world(
             ), output, world_id=package.world_id,
             input_understanding_provider=input_understanding_provider,
         )
+        retain_creation_resource("service_presentation", player_service.presentation)
         # Initial state reaches the desktop through the same observed-Event,
         # authorization and safety projection used by later committed facts.
         presentation = PresentationPipeline.for_runtime(context, output)
+        retain_creation_resource("presentation", presentation)
         for event_id in initial_event_ids:
             presentation.publish_event(event_id)
-        tasks = PlayerInputTaskCoordinator(player_service)
-    except Exception:
-        if tasks is not None:
-            tasks.close()
-        runtime.freeze_writes()
+        tasks = construct_creation_resource("task_coordinator", PlayerInputTaskCoordinator, player_service)
+        retain_creation_resource("task_executor", tasks._executor)
+        return construct_creation_resource("session", NewWorldSession,
+            package, runtime, cognition, memory, agent_contexts,
+            player_service, tasks, output,
+        )
+    except Exception as error:
+        _record_failed_host_cleanup(error, tasks, runtime)
         raise
-    return NewWorldSession(
-        package, runtime, cognition, memory, agent_contexts,
-        player_service, tasks, output,
-    )

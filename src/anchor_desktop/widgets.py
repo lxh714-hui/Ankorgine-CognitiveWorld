@@ -81,6 +81,7 @@ class TypewriterOpening(QWidget):
         super().__init__(parent)
         self.setObjectName("authoredOpening")
         self._text, self._cursor, self._finished = text, 0, False
+        self._delivery_write = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         if heading:
@@ -127,7 +128,12 @@ class TypewriterOpening(QWidget):
         if self._finished:
             return
         self._cursor = min(len(self._text), self._cursor + 2)
-        self.text_label.setText(self._text[:self._cursor])
+        try:
+            self.text_label.setText(self._text[:self._cursor])
+        except BaseException as error:
+            if self._delivery_write is not None:
+                self._delivery_write(self, error)
+            raise
         if self._cursor == len(self._text):
             self.finish()
 
@@ -136,7 +142,14 @@ class TypewriterOpening(QWidget):
             return
         self.timer.stop()
         self._cursor, self._finished = len(self._text), True
-        self.text_label.setText(self._text)
+        try:
+            self.text_label.setText(self._text)
+        except BaseException as error:
+            if self._delivery_write is not None:
+                self._delivery_write(self, error)
+            raise
+        if self._delivery_write is not None:
+            self._delivery_write(self, None)
         self.skip_button.hide()
         self.finished.emit()
 

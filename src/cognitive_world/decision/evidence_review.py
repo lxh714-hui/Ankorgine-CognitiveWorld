@@ -63,6 +63,7 @@ class EvidenceReviewSnapshot:
     status: str
     analysis: CausalEvidenceAnalysis | None
     _integrity: str = ""
+    evidence: tuple[ObservedStateEvidence, ...] = ()
 
     def validate(self, owner, candidate, evidence, provider):
         if (self.owner_id != owner or self.candidate_id != candidate.candidate_id
@@ -137,7 +138,7 @@ class EvidenceAwareEvaluationPolicy:
                     raise ValueError("reference evidence validation failed") from exc
             snapshot = EvidenceReviewSnapshot(situation.owner_id, candidate.candidate_id,
                 _binding(candidate), _binding(evidence), "deterministic-local-evidence-review", 1,
-                status, analysis)
+                status, analysis, evidence=evidence)
             object.__setattr__(snapshot, "_integrity", _binding((snapshot.owner_id,
                 snapshot.candidate_id, snapshot.candidate_binding, snapshot.evidence_binding,
                 snapshot.provider_identity, snapshot.provider_version, snapshot.status, snapshot.analysis)))
@@ -157,12 +158,15 @@ class EvidenceAwareEvaluationPolicy:
         return tuple(actual_out), tuple(reference_out), tuple(snapshots)
 
     def evaluate(self, situation: SituationAssessment,
-                 candidates: tuple[ActionCandidate, ...]) -> tuple[CandidateEvaluation, ...]:
+                 candidates: tuple[ActionCandidate, ...], *, _audit=None) -> tuple[CandidateEvaluation, ...]:
         base = self.base_policy.evaluate(situation, candidates)
         if situation.owner_id != self.query_service.observer_id:
             raise PermissionError("candidate owner differs from query observer")
         updated: list[CandidateEvaluation] = []
         for candidate, current in zip(candidates, base, strict=True):
+            audit = {'candidate_id': candidate.candidate_id, 'status': 'no_target', 'evidence': (), 'analysis': None}
+            if _audit is not None:
+                _audit.append(audit)
             if candidate.owner_id != situation.owner_id:
                 raise PermissionError("cross-owner candidate review")
             if candidate.target is None:
@@ -184,16 +188,20 @@ class EvidenceAwareEvaluationPolicy:
                                   if fact.fact_id is not None}
                 visible_evidence = tuple(item for item in session.evidence
                                          if item.fact_id in consumed_facts)
+                audit.update(status='queried', evidence=visible_evidence, query=query)
                 if len(visible_evidence) != len(session.evidence):
+                    audit['status'] = 'unconsumed_evidence_rejected'
                     updated.append(current)
                     continue
                 raw_analysis = self.provider.review_evidence(
                     candidate, visible_evidence, max_output_chars=2048,
                 )
                 analysis = CausalEvidenceAnalysis.from_model(raw_analysis, visible_evidence)
+                audit.update(status='reviewed', analysis=analysis)
             except PermissionError:
                 raise
-            except (TypeError, ValueError, OSError, TimeoutError):
+            except (TypeError, ValueError, OSError, TimeoutError) as exc:
+                audit.update(status='no_adjustment', failure_type=type(exc).__name__)
                 updated.append(current)
                 continue
             # The model's analysis remains a subjective ranking input. Even a
@@ -207,3 +215,8 @@ class EvidenceAwareEvaluationPolicy:
                 tuple(dict.fromkeys((*current.uncertainty, *analysis.missing_conditions))),
             ))
         return tuple(updated)
+
+    def evaluate_with_audit(self, situation, candidates):
+        audit = []
+        result = self.evaluate(situation, candidates, _audit=audit)
+        return result, tuple(audit)

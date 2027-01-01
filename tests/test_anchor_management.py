@@ -50,6 +50,136 @@ def remove(gateway, preview):
     return gateway._removal.result(timeout=5)
 
 
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["direct", "worker"])
+def test_p42_preview_cannot_publish_after_cutoff(tmp_path, monkeypatch, asynchronous):
+    gateway = host(tmp_path)
+    inspect = gateway._management_snapshot
+    calls = []
+
+    def paused(world_id):
+        calls.append(world_id)
+        result = inspect(world_id)
+        assert not gateway._lock._is_owned()
+        with pytest.raises(BlockingIOError):
+            gateway.close()
+        return result
+
+    monkeypatch.setattr(gateway, "_management_snapshot", paused)
+    try:
+        with pytest.raises(RuntimeError, match="host_closed"):
+            if asynchronous:
+                gateway.prepare_removal_async("package", "rain-harbor").result(timeout=5)
+            else:
+                gateway.prepare_removal("package", "rain-harbor")
+        with pytest.raises(RuntimeError, match="host_closed"):
+            gateway.prepare_removal("package", "rain-harbor")
+        claim, = (item for item in gateway._operation_history if item.scope.kind == "removal_preview")
+        assert claim.stages["inspect"].outcome == "RETURNED"
+        assert claim.stages["publish"].state == "NOT_ENTERED"
+        assert gateway._removal_plans == {}
+        assert calls == ["rain-harbor"]
+    finally:
+        gateway._executor.shutdown(wait=True)
+
+
+def test_p42_visibility_writer_reentry_seals_without_inheriting_lock(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    observations = []
+
+    def writer(hidden):
+        assert not gateway._lock._is_owned()
+        with ThreadPoolExecutor(max_workers=1) as other:
+            before = other.submit(gateway._close_snapshot).result(timeout=5)
+        assert not before.admission_sealed
+        with pytest.raises(BlockingIOError) as collision:
+            gateway.close()
+        with pytest.raises(RuntimeError, match="host_closed"):
+            gateway.restore_package_visibility("rain-harbor")
+        observations.append((hidden, collision.value))
+
+    gateway = host(tmp_path, hidden_world_ids=("rain-harbor",), package_visibility_writer=writer)
+    try:
+        gateway.restore_package_visibility("rain-harbor")
+        assert len(observations) == 1
+        hidden, failure = observations[0]
+        assert hidden == () and not gateway.package_hidden("rain-harbor")
+        snapshot = gateway._close_snapshot()
+        assert snapshot.failure is failure and snapshot.collision
+        assert all(state == "NOT_ENTERED" for _, state, *_ in snapshot.stages)
+        with pytest.raises(BlockingIOError) as repeated:
+            gateway.close()
+        assert repeated.value is failure and len(observations) == 1
+    finally:
+        gateway._executor.shutdown(wait=True)
+
+
+@pytest.mark.parametrize("kind", ["package", "save", "instance"])
+def test_p42_each_removal_effect_is_gated_after_worker_inspection(tmp_path, monkeypatch, kind):
+    gateway = host(tmp_path)
+    effects = []
+    if kind != "package":
+        session = enter(gateway)
+        save_id = save(gateway)
+        if kind == "save":
+            gateway.leave_world()
+    target_id = save_id if kind == "save" else None
+    preview = gateway.prepare_removal(kind, "rain-harbor", target_id)
+    inspect = gateway._management_snapshot
+
+    def collide(world_id):
+        result = inspect(world_id)
+        with pytest.raises(BlockingIOError):
+            gateway.close()
+        return result
+
+    monkeypatch.setattr(gateway, "_management_snapshot", collide)
+    monkeypatch.setattr(gateway, "_set_package_hidden", lambda *args: effects.append(args))
+    monkeypatch.setattr(gateway, "_save_manager", lambda *args: effects.append(args))
+    monkeypatch.setattr(gateway, "_leave_claimed", lambda *args: effects.append(args))
+    try:
+        result = remove(gateway, preview)
+        assert result.state == "failed" and result.error_code == "removal_rejected"
+        assert effects == [] and preview.token not in gateway._removal_plans
+        assert gateway._close_snapshot().collision
+        if kind == "instance":
+            assert gateway._active is session
+            assert session._close_snapshot().state == "NOT_STARTED"
+            session.close()
+    finally:
+        gateway._executor.shutdown(wait=True)
+
+
+def test_p42_management_instance_leave_uses_parent_claim(tmp_path, monkeypatch):
+    gateway = host(tmp_path)
+    session = enter(gateway)
+    original = session.close
+    calls = []
+
+    def close_session():
+        assert not gateway._lock._is_owned()
+        with gateway._lock:
+            owner, = (claim for claim in gateway._claims if claim.scope.kind == "remove_instance")
+            assert owner.scope.kind == "remove_instance" and owner.scope.target[0] is session
+        with pytest.raises(PermissionError, match="outside"):
+            gateway._leave_claimed(owner, object())
+        with pytest.raises(BlockingIOError):
+            gateway.close()
+        calls.append(session)
+        original()
+
+    monkeypatch.setattr(session, "close", close_session)
+    try:
+        assert remove(gateway, gateway.prepare_removal("instance", "rain-harbor")).state == "completed"
+        snapshot = gateway._close_snapshot()
+        assert calls == [session]
+        assert gateway._active is None and snapshot.retired_sessions[0][0] is session
+        assert snapshot.retired_sessions[0][1] is gateway.creation_attempts()[0]
+        assert all(state == "NOT_ENTERED" for _, state, *_ in snapshot.stages)
+    finally:
+        gateway._executor.shutdown(wait=True)
+
+
 def test_bundled_removal_is_explicit_hiding_without_deleting_sources_or_saves(tmp_path):
     written=[]
     gateway=host(tmp_path, package_visibility_writer=written.append)
@@ -518,3 +648,530 @@ def test_unverified_compatibility_catalog_keeps_its_recovery_entry(tmp_path):
         assert all(item.world_id != "clockwork-library" for item in gateway.list_worlds())
     finally:
         gateway.close()
+
+
+@pytest.mark.parametrize("settlement", ["pending", "saved", "committed", "raised", "cancelled"])
+def test_f1_removal_uses_exact_save_handoff_and_terminal_evidence(tmp_path, monkeypatch, settlement):
+    from concurrent.futures import Future
+    from anchor_desktop.management import RemovalPreview
+    from types import SimpleNamespace
+    from cognitive_world.runtime.save_manager import SaveCommittedError, SaveKind, SaveMetadata
+
+    gateway = host(tmp_path)
+    world_id = "rain-harbor"
+    gateway._active = SimpleNamespace(package=SimpleNamespace(world_id=world_id))
+    preview = RemovalPreview("f1-plan", "instance", world_id, "session", "", "", "", "", True)
+    selection = (preview, (), gateway._active)
+    gateway._removal_plans[preview.token] = selection
+    metadata = SaveMetadata("save", "timeline", SaveKind.MANUAL, 0, "session", 0,
+                            "snapshot", "digest", None, None, None, (), ())
+    failure = (
+        SaveCommittedError("save", "publication", "pending")
+        if settlement == "committed" else OSError("save effect unknown")
+    )
+    reads = []
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            assert not gateway._lock._is_owned()
+            result = super().result(timeout)
+            reads.append(result)
+            return result
+
+    saved = ObservedFuture()
+    removal = Future()
+    submissions = []
+
+    def submit(work):
+        assert not gateway._lock._is_owned()
+        submissions.append(work)
+        if len(submissions) == 1:
+            assert gateway._save is None
+            with pytest.raises(RuntimeError, match="save_or_restore_in_progress"):
+                gateway.begin_removal(preview.token)
+            assert gateway._removal_plans[preview.token] is selection
+            assert gateway._removal_token is None and len(submissions) == 1
+            return saved
+        return removal
+
+    monkeypatch.setattr(gateway._executor, "submit", submit)
+    try:
+        gateway.begin_save()
+        if settlement == "saved":
+            saved.set_result(metadata)
+        elif settlement in {"committed", "raised"}:
+            saved.set_exception(failure)
+        elif settlement == "cancelled":
+            assert saved.cancel()
+        if settlement in {"pending", "raised"}:
+            with pytest.raises(RuntimeError, match="save_or_restore_in_progress"):
+                gateway.begin_removal(preview.token)
+            assert gateway._removal_plans[preview.token] is selection
+            assert len(submissions) == 1
+        else:
+            gateway.begin_removal(preview.token)
+            assert len(submissions) == 2 and gateway._removal is removal
+            assert preview.token not in gateway._removal_plans
+        stage = next(op for op in gateway._operation_history if op.scope.kind == "save").stages["submit"]
+        assert stage.result is saved and stage.outcome == "RETURNED"
+        if settlement == "saved":
+            assert reads and all(item is metadata for item in reads)
+        if settlement == "committed":
+            assert saved.exception() is failure
+            assert gateway.save_status().error_code == "maintenance_pending"
+    finally:
+        gateway._executor.shutdown(wait=True)
+
+
+@pytest.mark.parametrize("settlement", ["completed", "completed_cleanup_pending", "failed",
+                                        "raised", "cancelled", "unknown_acceptance"])
+def test_f1_save_and_input_observe_precise_removal_evidence(tmp_path, monkeypatch, settlement):
+    from concurrent.futures import Future
+    from anchor_desktop.management import RemovalPreview
+    from types import SimpleNamespace
+    from anchor_desktop.management import RemovalStatus
+    from anchor_desktop.model_warmup import ModelWarmupStatus
+
+    gateway = host(tmp_path)
+    world_id = "rain-harbor"
+    session = SimpleNamespace(package=SimpleNamespace(world_id=world_id))
+    binding = SimpleNamespace(session_id="session")
+    session.runtime = SimpleNamespace(context=SimpleNamespace(player_session=binding))
+    inputs, warmups = [], []
+    handle = object()
+    session.player_tasks = SimpleNamespace(submit_input=lambda request: inputs.append(request) or handle)
+    gateway._active = session
+    gateway._warmup = SimpleNamespace(start=lambda provider: warmups.append(provider),
+                                      status=lambda: ModelWarmupStatus("ready"))
+    preview = RemovalPreview("f1-plan", "instance", world_id, "session", "", "", "", "", True)
+    gateway._removal_plans[preview.token] = (preview, (), session)
+    removed = Future()
+    submissions = []
+    failure = OSError("removal disposition unknown")
+
+    def submit(work):
+        assert not gateway._lock._is_owned()
+        submissions.append(work)
+        if len(submissions) == 1:
+            assert gateway._removal is None
+            for invoke in (gateway.begin_save, lambda: gateway.submit_input("draft")):
+                with pytest.raises(RuntimeError, match="management_operation_in_progress"):
+                    invoke()
+            assert len(submissions) == 1 and warmups == inputs == []
+            if settlement == "unknown_acceptance":
+                raise failure
+            return removed
+        return Future()
+
+    monkeypatch.setattr(gateway._executor, "submit", submit)
+    try:
+        if settlement == "unknown_acceptance":
+            with pytest.raises(OSError) as caught:
+                gateway.begin_removal(preview.token)
+            assert caught.value is failure
+        else:
+            gateway.begin_removal(preview.token)
+            if settlement == "cancelled":
+                assert removed.cancel()
+            elif settlement == "raised":
+                removed.set_exception(failure)
+            else:
+                removed.set_result(RemovalStatus(settlement))
+        assert preview.token not in gateway._removal_plans
+        assert gateway._removal_token == preview.token
+        if settlement in {"completed", "completed_cleanup_pending", "cancelled"}:
+            request_id = gateway.submit_input("draft")
+            assert gateway._handles[request_id] is handle and len(inputs) == len(warmups) == 1
+            gateway.begin_save()
+            assert len(submissions) == 2
+        else:
+            for invoke in (gateway.begin_save, lambda: gateway.submit_input("draft")):
+                with pytest.raises(RuntimeError, match="management_operation_in_progress"):
+                    invoke()
+            assert len(submissions) == 1 and warmups == inputs == []
+        stage = next(op for op in gateway._operation_history if op.scope.kind == "removal_submit").stages["submit"]
+        assert stage.outcome == ("UNKNOWN" if settlement == "unknown_acceptance" else "RETURNED")
+        if settlement == "unknown_acceptance":
+            assert stage.failure is failure and stage.traceback is not None
+        else:
+            assert stage.result is removed
+        if settlement == "completed_cleanup_pending":
+            assert gateway.removal_status(preview.token).state == "completed_cleanup_pending"
+    finally:
+        gateway._executor.shutdown(wait=True)
+
+
+def test_f1_removal_can_invalidate_save_reservation_before_stage_entry(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    from anchor_desktop.management import RemovalPreview
+
+    gateway = host(tmp_path)
+    gateway._active = SimpleNamespace(package=SimpleNamespace(world_id="rain-harbor"))
+    preview = RemovalPreview("f1-plan", "instance", "rain-harbor", "session", "", "", "", "", True)
+    gateway._removal_plans[preview.token] = (preview, (), gateway._active)
+    removal = Future()
+    submitted = []
+    run_stage = gateway._run_stage
+
+    def submit(work):
+        submitted.append(work)
+        return removal
+
+    def interleave(claim, name, effect, **kwargs):
+        if claim.scope.kind == "save" and name == "submit":
+            assert claim.state == "RESERVED"
+            gateway.begin_removal(preview.token)
+            assert gateway._removal is removal and not removal.done()
+        return run_stage(claim, name, effect, **kwargs)
+
+    monkeypatch.setattr(gateway._executor, "submit", submit)
+    monkeypatch.setattr(gateway, "_run_stage", interleave)
+    try:
+        with pytest.raises(RuntimeError, match="management_operation_in_progress"):
+            gateway.begin_save()
+        save = next(op for op in gateway._operation_history if op.scope.kind == "save")
+        assert save.stages["submit"].state == "NOT_ENTERED" and not save.stages["submit"].invoked
+        assert gateway._save is None and len(submitted) == 1
+        assert preview.token not in gateway._removal_plans
+    finally:
+        gateway._executor.shutdown(wait=True)
+
+
+@pytest.mark.parametrize("previous_success", [True, False], ids=["previous-completed", "no-previous-future"])
+def test_stale_removal_rejection_never_exposes_previous_removal_result(tmp_path, monkeypatch, previous_success):
+    from concurrent.futures import ThreadPoolExecutor
+    from anchor_desktop.management import RemovalStatus, _RemovalSelectionChanged
+
+    gateway = host(tmp_path)
+    rejected_before_publication, resume = Event(), Event()
+    try:
+        previous = previous_claim = previous_token = None
+        if previous_success:
+            enter(gateway)
+            earlier = gateway.prepare_removal("instance", "rain-harbor")
+            assert remove(gateway, earlier) == RemovalStatus("completed")
+            previous_token, previous = earlier.token, gateway._removal
+            previous_claim, = (claim for claim in gateway._operation_history
+                               if claim.scope.kind == "removal_submit")
+            assert previous_claim.stages["submit"].result is previous
+        else:
+            assert gateway.removal_status() == RemovalStatus("not_started")
+
+        first = enter(gateway)
+        stale = gateway.prepare_removal("instance", "rain-harbor")
+        gateway.leave_world()
+        second = enter(gateway)
+        assert second is not first
+        submit = gateway._submit_gateway
+        publish = gateway._publish_removal_result
+        failure, published, executor_calls, worker_calls = [], [], [], []
+
+        def pause_rejection(claim, work, **kwargs):
+            try:
+                return submit(claim, work, **kwargs)
+            except _RemovalSelectionChanged as error:
+                failure.append((claim, error))
+                rejected_before_publication.set()
+                assert resume.wait(5)
+                raise
+
+        def record_publication(claim, future):
+            published.append((claim, future))
+            return publish(claim, future)
+
+        with monkeypatch.context() as patches:
+            patches.setattr(gateway, "_submit_gateway", pause_rejection)
+            patches.setattr(gateway, "_publish_removal_result", record_publication)
+            patches.setattr(gateway._executor, "submit", lambda *args: executor_calls.append(args))
+            patches.setattr(gateway, "_run_removal", lambda *args: worker_calls.append(args))
+            with ThreadPoolExecutor(max_workers=1) as observer:
+                request = observer.submit(gateway.begin_removal, stale.token)
+                try:
+                    assert rejected_before_publication.wait(5)
+                    assert stale.token not in gateway._removal_plans
+                    assert gateway._removal is previous and published == []
+                    assert gateway.removal_status(stale.token) == RemovalStatus("running")
+                    if previous_success:
+                        assert previous.result() == RemovalStatus("completed")
+                        assert gateway.removal_status(previous_token).error_code == "operation_expired"
+                finally:
+                    resume.set()
+                assert request.result(timeout=5) is None
+
+            assert gateway.removal_status(stale.token) == RemovalStatus(
+                "failed", "selection_or_dependencies_changed",
+            )
+            with pytest.raises(KeyError):
+                gateway.begin_removal(stale.token)
+            (claim, error), = failure
+            stage = claim.stages["submit"]
+            assert stage.state == "NOT_ENTERED" and not stage.invoked
+            assert stage.result is gateway._removal and stage.failure is error
+            assert stage.traceback is not None
+            assert published == [(claim, stage.result)] and gateway._removal is not previous
+            assert executor_calls == worker_calls == []
+            assert gateway._active is second and not second.runtime.write_fence.frozen
+            if previous_success:
+                assert previous_claim.stages["submit"].result is previous
+                assert previous.result() == RemovalStatus("completed")
+    finally:
+        gateway.close()
+
+
+
+def test_removal_cutoff_is_observable_after_exact_claim_finalization(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from anchor_desktop.engine import FeatureUnavailable
+    from anchor_desktop.management import RemovalStatus
+
+    gateway = host(tmp_path)
+    before_submit, resume_submit = Event(), Event()
+    before_finalize, resume_finalize = Event(), Event()
+    executor_calls, worker_calls, finalizations = [], [], []
+    try:
+        session = enter(gateway)
+        preview = gateway.prepare_removal("instance", "rain-harbor")
+        submit_gateway = gateway._submit_gateway
+        finish_claim = gateway._finish_claim
+
+        def pause_submit(claim, work, **kwargs):
+            before_submit.set()
+            assert resume_submit.wait(5)
+            return submit_gateway(claim, work, **kwargs)
+
+        def pause_finalize(claim, error=None):
+            if claim.scope.kind == "removal_submit":
+                finalizations.append((claim, error, error.__traceback__))
+                before_finalize.set()
+                assert resume_finalize.wait(5)
+            return finish_claim(claim, error)
+
+        monkeypatch.setattr(gateway, "_submit_gateway", pause_submit)
+        monkeypatch.setattr(gateway, "_finish_claim", pause_finalize)
+        monkeypatch.setattr(gateway._executor, "submit", lambda *args: executor_calls.append(args))
+        monkeypatch.setattr(gateway, "_run_removal", lambda *args: worker_calls.append(args))
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            request = pool.submit(gateway.begin_removal, preview.token)
+            try:
+                assert before_submit.wait(5)
+                claim, future = gateway._removal_observation
+                assert future is None and preview.token not in gateway._removal_plans
+                assert gateway.removal_status(preview.token) == RemovalStatus("running")
+                with pytest.raises(BlockingIOError, match="collided"):
+                    gateway.close()
+                resume_submit.set()
+                assert before_finalize.wait(5)
+                assert gateway._removal_observation == (claim, None)
+                assert claim in gateway._claims and claim.state == "ENTERED"
+                assert claim.stages["submit"].state == "NOT_ENTERED"
+                assert gateway.removal_status(preview.token) == RemovalStatus("running")
+            finally:
+                resume_submit.set()
+                resume_finalize.set()
+            with pytest.raises(FeatureUnavailable, match="^host_closed$") as caught:
+                request.result(timeout=5)
+
+        assert gateway._removal_observation == (claim, None) and gateway._removal is None
+        assert claim.state == "FAILED" and claim not in gateway._claims
+        assert finalizations == [(claim, caught.value, claim.traceback)]
+        assert claim.failure is caught.value and claim.traceback is not None
+        stage = claim.stages["submit"]
+        assert stage.state == stage.outcome == "NOT_ENTERED"
+        assert not stage.invoked and not stage.handoff_target and stage.result is None
+        assert executor_calls == worker_calls == []
+        assert gateway._active is session and not session.runtime.write_fence.frozen
+        assert gateway.removal_status(preview.token) == RemovalStatus("failed", "host_closed")
+    finally:
+        resume_submit.set()
+        resume_finalize.set()
+        if not gateway._closed:
+            gateway.close()
+        else:
+            gateway._executor.shutdown(wait=True)
+
+
+@pytest.mark.parametrize("previous_success", [False, True], ids=["without-previous", "with-previous"])
+def test_pre_submit_eligibility_failure_has_stable_status_until_token_replaced(
+    tmp_path, monkeypatch, previous_success,
+):
+    from anchor_desktop import management
+
+    gateway = host(tmp_path)
+    try:
+        previous = previous_claim = None
+        if previous_success:
+            enter(gateway)
+            earlier = gateway.prepare_removal("instance", "rain-harbor")
+            assert remove(gateway, earlier) == management.RemovalStatus("completed")
+            previous = gateway._removal
+            previous_claim, = (claim for claim in gateway._operation_history
+                               if claim.scope.kind == "removal_submit")
+        session = enter(gateway)
+        preview = gateway.prepare_removal("instance", "rain-harbor")
+        failure = RuntimeError("private eligibility details")
+        enter_stage = gateway._enter_stage_locked
+        rejected, executor_calls, worker_calls = [], [], []
+
+        def reject_eligibility():
+            rejected.append(failure)
+            raise failure
+
+        def enter_with_rejection(claim, name, **kwargs):
+            if claim.scope.kind == "removal_submit" and name == "submit":
+                assert gateway._removal_observation == (claim, None)
+                kwargs["validate"] = reject_eligibility
+            return enter_stage(claim, name, **kwargs)
+
+        def unexpected_future():
+            pytest.fail("Claim-backed observation must not construct a Future")
+
+        with monkeypatch.context() as patches:
+            patches.setattr(gateway, "_enter_stage_locked", enter_with_rejection)
+            patches.setattr(gateway._executor, "submit", lambda *args: executor_calls.append(args))
+            patches.setattr(gateway, "_run_removal", lambda *args: worker_calls.append(args))
+            patches.setattr(management, "Future", unexpected_future)
+            with pytest.raises(RuntimeError) as caught:
+                gateway.begin_removal(preview.token)
+            claim, future = gateway._removal_observation
+            stage = claim.stages["submit"]
+            traceback = claim.traceback
+            assert caught.value is claim.failure is failure and traceback is not None
+            assert claim.state == "FAILED" and claim not in gateway._claims
+            assert stage.state == stage.outcome == "NOT_ENTERED"
+            assert not stage.invoked and not stage.handoff_target and stage.result is None
+            assert future is None and gateway._removal is previous
+            evidence = (vars(claim).copy(), vars(stage).copy())
+            for _ in range(3):
+                assert gateway.removal_status(preview.token) == management.RemovalStatus(
+                    "failed", "removal_rejected",
+                )
+            assert (vars(claim), vars(stage)) == evidence
+            assert rejected == [failure] and executor_calls == worker_calls == []
+            assert gateway._active is session and not session.runtime.write_fence.frozen
+
+        newer = gateway.prepare_removal("instance", "rain-harbor")
+        assert remove(gateway, newer) == management.RemovalStatus("completed")
+        assert gateway.removal_status(preview.token) == management.RemovalStatus("failed", "operation_expired")
+        assert gateway.removal_status(newer.token) == management.RemovalStatus("completed")
+        assert claim in gateway._operation_history
+        assert claim.failure is failure and claim.traceback is traceback and stage.result is None
+        if previous_success:
+            assert previous_claim.stages["submit"].result is previous
+            assert previous.result() == management.RemovalStatus("completed")
+    finally:
+        gateway.close()
+
+
+@pytest.mark.parametrize("publication_failure", [False, True], ids=["executor-raises", "publish-raises"])
+def test_removal_with_entered_submit_and_unpublished_future_stays_unresolved(
+    tmp_path, monkeypatch, publication_failure,
+):
+    from concurrent.futures import Future
+    from anchor_desktop.management import RemovalStatus
+
+    gateway = host(tmp_path)
+    try:
+        enter(gateway)
+        preview = gateway.prepare_removal("instance", "rain-harbor")
+        failure = RuntimeError("submission boundary is uncertain")
+        returned = Future()
+        calls = []
+
+        def executor_submit(work):
+            calls.append(work)
+            if not publication_failure:
+                raise failure
+            return returned
+
+        def reject_publication(claim, future):
+            assert claim.stages["submit"].result is future is returned
+            raise failure
+
+        monkeypatch.setattr(gateway._executor, "submit", executor_submit)
+        if publication_failure:
+            monkeypatch.setattr(gateway, "_publish_removal_result", reject_publication)
+        with pytest.raises(RuntimeError) as caught:
+            gateway.begin_removal(preview.token)
+
+        claim, future = gateway._removal_observation
+        stage = claim.stages["submit"]
+        assert caught.value is claim.failure is failure and claim.traceback is not None
+        assert claim.state == "FAILED" and claim not in gateway._claims
+        assert stage.invoked and stage.handoff_target and stage.outcome == "UNKNOWN"
+        assert future is None and gateway._removal is None and len(calls) == 1
+        if publication_failure:
+            assert stage.state == "OUTCOME_PENDING" and stage.result is returned
+            assert stage.publication_failure == (failure, claim.traceback)
+        else:
+            assert stage.state == "OUTCOME_PUBLISHED" and stage.result is None
+            assert stage.failure is failure and stage.traceback is claim.traceback
+        assert gateway.removal_status(preview.token) == RemovalStatus("running")
+    finally:
+        gateway.close()
+
+
+def test_p46a_removal_residue_does_not_block_eligible_management(tmp_path, monkeypatch):
+    gateway = host(tmp_path)
+    preview = gateway.prepare_removal("package", "rain-harbor")
+    primary = RuntimeError("removal claim installation")
+    secondary = RuntimeError("removal index retirement")
+    faults = []
+    effects = []
+    write = gateway._visibility_writer
+
+    def write_visibility(values):
+        effects.append(tuple(values))
+        if write is not None:
+            return write(values)
+
+    class InterruptedIndex(list):
+        def append(self, claim):
+            super().append(claim)
+            if claim.scope.kind == "removal_submit" and not faults:
+                faults.append(claim)
+                raise primary
+
+        def remove(self, claim):
+            if faults and claim is faults[0]:
+                raise secondary
+            super().remove(claim)
+
+    monkeypatch.setattr(gateway, "_visibility_writer", write_visibility)
+    gateway._claims = InterruptedIndex()
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            gateway.begin_removal(preview.token)
+        failed, = faults
+        assert caught.value is failed.failure is primary
+        assert failed.traceback is not None
+        assert failed.traceback.tb_frame.f_code is gateway._reserve_locked.__func__.__code__
+        assert failed.installation_cleanup_failure[0] is secondary
+        assert failed.installation_cleanup_failure[1] is not None
+        assert failed in gateway._claims and not failed.installed
+        with pytest.raises(PermissionError):
+            gateway._run_stage(failed, "consume", lambda: effects.append("replayed"))
+        assert not effects
+
+        with gateway._lock:
+            gateway._require_no_removal_locked(lambda: None)
+        selection = gateway._removal_plans[preview.token]
+        with gateway._operation(
+            "removal_submit", (preview.token, selection), ("removal",), ("consume", "submit"),
+        ):
+            with gateway._lock, pytest.raises(RuntimeError, match="management_operation_in_progress"):
+                gateway._require_no_removal_locked(lambda: None)
+            with pytest.raises(RuntimeError, match="management_operation_in_progress"):
+                gateway.begin_removal(preview.token)
+        assert not effects
+
+        assert remove(gateway, preview).state == "completed"
+        assert effects == [("rain-harbor",)]
+        gateway.close()
+        with pytest.raises(RuntimeError, match="host_closed"):
+            gateway.begin_removal(preview.token)
+        assert effects == [("rain-harbor",)] and gateway._closed
+        assert failed in gateway._operation_history
+    finally:
+        gateway._executor.shutdown(wait=True, cancel_futures=True)

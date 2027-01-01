@@ -46,9 +46,6 @@ def make_host(eligible=True, structure=None, owned_relation=True, item_key="pane
 
 
 def prepare(h, actor=None, model=None):
-    from cognitive_world.items.take import ItemTakeResolutionEngine
-
-    rt = h.runtime
     attempt = ActionPipeline().create_attempt(
         ActionProposal(
             "take-proposal",
@@ -58,18 +55,20 @@ def prepare(h, actor=None, model=None):
             {"method": "take the item", "item_operation": "take"},
         )
     )
-    flow = ActionResolutionFlow(
-        ItemTakeResolutionEngine(
-            rt.context.world_state,
-            rt.context.event_history,
-            rt.context.agent_registry,
-            rt.event_processor.take_policy,
-            model,
-        ),
-        world_state=rt.context.world_state,
-        event_history=rt.context.event_history,
-    )
-    return flow.execute_with_result(attempt, simulation_tick=rt.context.clock.capture())
+    return take_service(h).prepare(attempt, model=model)
+
+
+def take_service(h):
+    from anchor_desktop.host import _install_host_take
+    rt = h.runtime
+    service = getattr(rt.event_processor, 'host_take_service', None)
+    if service is None:
+        allowed = frozenset(a.agent_id for a in rt.context.agent_registry.all_agents())
+        class HostPolicy:
+            def authorize_take(self, request, snapshot, captured):
+                return request.actor_id in allowed and request.item_id == h.panel
+        service = _install_host_take(rt.event_processor, HostPolicy(), allowed)
+    return service
 
 
 def observations(h):
@@ -1164,18 +1163,19 @@ class GenericTakeHostPolicy:
                 {"method": "take the item", "item_operation": "take"},
             )
         )
-        if route == "flow":
-            return ActionResolutionFlow(
-                engine,
-                world_state=rt.context.world_state,
-                event_history=rt.context.event_history,
-            ).execute_with_result(attempt, simulation_tick=rt.context.clock.capture())
-        from cognitive_world.event.factory import EventFactory
+        with take_service(h).authorize_request(attempt):
+            if route == "flow":
+                return ActionResolutionFlow(
+                    engine,
+                    world_state=rt.context.world_state,
+                    event_history=rt.context.event_history,
+                ).execute_with_result(attempt, simulation_tick=rt.context.clock.capture())
+            from cognitive_world.event.factory import EventFactory
 
-        engine.simulation_time = rt.context.clock.capture()
-        result = engine.resolve(attempt)
-        factory = EventFactory(safety_governance=rt.context.safety_governance)
-        return result, factory.create_from_resolution(result)
+            engine.simulation_time = rt.context.clock.capture()
+            result = engine.resolve(attempt)
+            factory = EventFactory(safety_governance=rt.context.safety_governance)
+            return result, factory.create_from_resolution(result)
 
 
 @pytest.mark.parametrize("route", ["flow", "factory"])
@@ -1387,13 +1387,20 @@ def test_unrelated_live_operation_is_not_classified_by_outcome_or_metadata():
             )
 
     with rt.write_fence.operation():
-        attempt = ActionPipeline().create_attempt(
-            ActionProposal(
-                "unrelated-live-test", h.owner, "wait", [], {"method": "wait"}
-            )
-        )
+        from cognitive_world.cognition.action_expectation import selection_scope
+        from cognitive_world.cognition.runtime import CognitionState
+        from cognitive_world.decision import AgentDecision
+        from cognitive_world.decision.context import DecisionContext
+        from cognitive_world.decision.autonomous import ActionCandidate
+        candidate = ActionCandidate('unrelated-wait', h.owner, None, 'wait', None, 'wait',
+            (), (), (), (), 'No assumed result.', (), 0., 0., .5, (), 'content')
+        with selection_scope(rt.event_processor.action_expectations):
+            proposal = AgentDecision().propose_from_candidates(
+                DecisionContext(CognitionState(h.owner)), (candidate,))
+        attempt = ActionPipeline().create_attempt(proposal)
         flow = ActionResolutionFlow(
             Unrelated(),
+            action_expectations=rt.event_processor.action_expectations,
             world_state=rt.context.world_state,
             event_history=rt.context.event_history,
         )
@@ -1512,6 +1519,9 @@ def test_take_processor_independently_rejects_stale_policy_without_factory_valid
     with rt.write_fence.operation():
         with monkeypatch.context() as patch:
             patch.setattr(factory_module, "validate_live_resolution_entry", lambda *args: None)
+            # Fault injection disables all Factory admission; Processor checks remain real.
+            import cognitive_world.resolution.write_set as write_set_module
+            patch.setattr(write_set_module, "bind", lambda *args: None)
             result, event = prepare(h)
         assert result.success and event.has_trusted_source("resolution")
         rt.event_processor.take_policy = TakePolicy(1, "open", "absent_capability")

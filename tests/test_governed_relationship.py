@@ -21,6 +21,17 @@ class Allow:
     def evaluate(self, captured): return True
 
 
+def host_take(p, attempt):
+    from anchor_desktop.host import _install_host_take
+    class Policy:
+        def authorize_take(self, request, snapshot, captured):
+            return request.actor_id == 'a' and request.item_id in {'k', 'bag'}
+    service = getattr(p, 'host_take_service', None)
+    if service is None:
+        service = _install_host_take(p, Policy(), ('a',))
+    return service.prepare(attempt)
+
+
 def setup():
     w, p, death = host()
     w.load_entity(Entity("room", "location"))
@@ -159,9 +170,7 @@ def test_release_then_real_take_then_transfer_keeps_custody_independent():
         released, _ = prepare(p, auth, request("release", parent="b"))
         p.dispatch_with_evidence(released)
         take = Attempt("take-after-death", "a", "take-proposal", "take", ["object:k"], {"item_operation": "take"})
-        flow = ActionResolutionFlow(ItemTakeResolutionEngine(w, p.event_history, p.agent_registry, p.take_policy),
-                                    world_state=w, event_history=p.event_history)
-        result, acquired = flow.execute_with_result(take, simulation_tick=p.simulation_clock.capture())
+        result, acquired = host_take(p, take)
         assert result.success
         p.dispatch_with_evidence(acquired)
         assert w.get_entity("k").owner_id == "d" and w.get_location("k") == "a"
@@ -252,9 +261,7 @@ def test_take_container_moves_effective_contents_not_their_title_or_direct_links
         e,_=prepare(p,auth,request("release",parent="b"));p.dispatch_with_evidence(e)
         e,_=prepare(p,auth,request("contain",ident="in-bag",parent="bag"));p.dispatch_with_evidence(e)
         req=Attempt("take-container","a","proposal","take",["object:bag"],{"item_operation":"take"})
-        flow=ActionResolutionFlow(ItemTakeResolutionEngine(w,p.event_history,p.agent_registry,p.take_policy),
-                                  world_state=w,event_history=p.event_history)
-        result,e=flow.execute_with_result(req,simulation_tick=p.simulation_clock.capture())
+        result,e=host_take(p, req)
         assert result.success
         p.dispatch_with_evidence(e)
     assert w.get_location("bag")=="a" and w.get_location("k")=="bag"

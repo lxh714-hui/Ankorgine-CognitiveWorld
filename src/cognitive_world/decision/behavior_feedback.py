@@ -94,7 +94,7 @@ class BehaviorFeedback:
 
     def penalty_for(self, *, owner_id: str, action_type: str, target: str | None,
                     method: str, facts: tuple[object, ...],
-                    source_refs: tuple[str, ...], tick: int) -> float:
+                    source_refs: tuple[str, ...], tick: int, _audit=None) -> float:
         from cognitive_world.decision.consumed_failure import reach_failure_applies, same_interaction_target
         matches=[item for item in reversed(self.history) if item.consumption is not None
             and (item.owner_id,item.action_type,item.method)==(owner_id,action_type,method)
@@ -103,7 +103,7 @@ class BehaviorFeedback:
         if matches:
             if self._reach_context is None:raise PermissionError("feedback applicability context is unavailable")
             world,history=self._reach_context
-            applicable=next((item for item in matches if reach_failure_applies(item,world,history)),None)
+            applicable=next((item for item in matches if reach_failure_applies(item,world,history,_audit=_audit)),None)
             reach_penalty=0. if applicable is None else self._decayed(applicable,tick)
         conditions = _target_conditions(facts, target, source_refs)
         if not conditions:
@@ -125,13 +125,14 @@ class BehaviorFeedback:
         )
 
     def adjust(self, situation: SituationAssessment, candidates: tuple[ActionCandidate, ...],
-               evaluations: tuple[CandidateEvaluation, ...], *, tick: int) -> tuple[CandidateEvaluation, ...]:
+               evaluations: tuple[CandidateEvaluation, ...], *, tick: int, _audit=None) -> tuple[CandidateEvaluation, ...]:
         if type(tick) is not int or tick < 0:
             raise ValueError("feedback requires a valid simulation tick")
         by_id = {item.candidate_id: item for item in candidates}
         frustration = self.frustration_for(situation.owner_id, tick)
         adjusted = []
         for evaluation in evaluations:
+            applicability = [] if _audit is not None else None
             candidate = by_id[evaluation.candidate_id]
             if candidate.owner_id != situation.owner_id:
                 raise PermissionError("feedback candidate belongs to another Agent")
@@ -140,7 +141,11 @@ class BehaviorFeedback:
                 target=candidate.target, method=candidate.method,
                 facts=situation.observed_facts, source_refs=candidate.source_refs,
                 tick=tick,
+                _audit=applicability,
             )
+            if _audit is not None:
+                _audit.append({'candidate_id': candidate.candidate_id, 'penalty': penalty,
+                    'frustration': frustration, 'reach_applicability': applicability})
             adjusted.append(CandidateEvaluation(
                 evaluation.candidate_id,
                 evaluation.score - penalty - 0.1 * frustration * candidate.commitment,

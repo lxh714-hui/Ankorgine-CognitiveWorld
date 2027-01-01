@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import json
+import secrets
 
 from cognitive_world.agent import AgentActionLoop, Character, CognitionContext, RuntimeAgent
 from cognitive_world.agent.registry import AgentRegistry
@@ -77,16 +78,18 @@ def build_demo_runner() -> tuple[AutonomousWorldRunner, WorldState]:
         characters[owner] = character
         registry.register(RuntimeAgent(owner, character.id, goal_ids=[goal_id]))
 
-    history = EventHistory()
+    history = EventHistory(timeline_id='demo')
     clock = SimulationClock()
     event_scheduler = EventScheduler()
     agent_scheduler = AgentScheduler()
+    from cognitive_world.core.persistence import HmacPersistenceTrust
     processor = EventProcessor(
         event_history=history,
         world_state=world,
         simulation_clock=clock,
         agent_registry=registry,
         observation_store=observations,
+        persistence_trust=HmacPersistenceTrust(secrets.token_bytes(32)),
     )
     context = RuntimeContext(
         clock, world, history,

@@ -236,6 +236,9 @@ def test_processor_defense_without_factory_validation(defect, monkeypatch):
         # and source issuance. Restore it before calling the real Processor.
         with monkeypatch.context() as patch:
             patch.setattr(factory_module, "validate_live_resolution_entry", lambda *args: None)
+            # Fault injection disables all Factory admission; Processor checks remain real.
+            import cognitive_world.resolution.write_set as write_set_module
+            patch.setattr(write_set_module, "bind", lambda *args: None)
             event = ActionResolutionFlow(engine, EventFactory(life_authority=a)).execute(req)
         before = snapshot(w, p)
         read = w.read_state_slot(WorldStateSlot("entities", "b", ("state", "life", "value")), event_history=p.event_history)
@@ -429,6 +432,9 @@ def test_recipient_binding_is_independently_required_at_submission(defect, proce
         if processor_only:
             with monkeypatch.context() as patch:
                 patch.setattr(factory_module, "validate_live_resolution_entry", lambda *args: None)
+                # Fault injection disables all Factory admission; Processor checks remain real.
+                import cognitive_world.resolution.write_set as write_set_module
+                patch.setattr(write_set_module, "bind", lambda *args: None)
                 e = ActionResolutionFlow(engine, EventFactory(life_authority=a)).execute(req)
             with pytest.raises((PermissionError, ValueError)): p.dispatch_with_evidence(e)
         else:

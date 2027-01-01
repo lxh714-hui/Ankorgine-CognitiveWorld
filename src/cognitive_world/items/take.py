@@ -561,38 +561,42 @@ def validate_current_adjudication(event, processor, world):
         raise PermissionError("stale take adjudication dependencies")
 
 
+def current_update(event, world, processor):
+    # Called only for a new apply. Recorded replay returns evidence before
+    # invoking handlers; historical validation/Observation use validate_event.
+    if "take_adjudication_context" not in event.metadata:
+        raise PermissionError("new take effect requires its adjudication context")
+    effect, t, policy = validate_event(event)
+    if policy != processor.take_policy:
+        raise PermissionError("take policy is not installed")
+    captured = capture(
+        world,
+        processor.event_history,
+        processor.agent_registry,
+        TakeRequest(t.actor_id, t.item_id),
+        policy,
+    )
+    if captured is None:
+        raise PermissionError("take context unavailable")
+    view, reads = captured
+    if (
+        reads != effect["reads"]
+        or TakeModel()
+        .evaluate(TakeRequest(t.actor_id, t.item_id), view, policy)
+        .transition
+        != t
+    ):
+        raise PermissionError("stale take candidate")
+    world.prepare_possession_transition(t)
+    return WorldUpdate("item_possession", "take", t)
+
+
 class ItemTakeHandler:
     def __init__(self, processor):
         self.processor = processor
 
     def handle_with_world_state(self, event, world):
-        # Called only for a new apply. Recorded replay returns evidence before
-        # invoking handlers; historical validation/Observation use validate_event.
-        if "take_adjudication_context" not in event.metadata:
-            raise PermissionError("new take effect requires its adjudication context")
-        effect, t, policy = validate_event(event)
-        if policy != self.processor.take_policy:
-            raise PermissionError("take policy is not installed")
-        captured = capture(
-            world,
-            self.processor.event_history,
-            self.processor.agent_registry,
-            TakeRequest(t.actor_id, t.item_id),
-            policy,
-        )
-        if captured is None:
-            raise PermissionError("take context unavailable")
-        view, reads = captured
-        if (
-            reads != effect["reads"]
-            or TakeModel()
-            .evaluate(TakeRequest(t.actor_id, t.item_id), view, policy)
-            .transition
-            != t
-        ):
-            raise PermissionError("stale take candidate")
-        world.prepare_possession_transition(t)
-        return WorldUpdate("item_possession", "take", t)
+        return current_update(event, world, self.processor)
 
     def observable_facts_with_world_state(self, event, update, world):
         _, t, _ = validate_event(event)

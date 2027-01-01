@@ -101,14 +101,23 @@ def act(data=None, tools=True):
     target = instance.locations[0].mechanism_ids[0]
     history = EventHistory(timeline_id="physics-json")
     clock = SimulationClock()
+    from cognitive_world.observation.store import ObservationStore
+    from cognitive_world.runtime.write_fence import RuntimeWriteFence
+    from _authorized_result_support import assemble_result_runtime
+    store,fence=ObservationStore(),RuntimeWriteFence('json-object-test')
     processor = EventProcessor(world_state=world, event_history=history, simulation_clock=clock,
-        agent_registry=agents, persistence_trust=HmacPersistenceTrust(b"json-object-test-trust-material-32"))
+        agent_registry=agents,observation_store=store,write_fence=fence,
+        persistence_trust=HmacPersistenceTrust(b"json-object-test-trust-material-32"))
     attempt = ActionPipeline().create_attempt(ActionProposal("try", actor, "open", [target],
         {"method":"use key to unlock and open the door", "tools":["world:one:object:tool"] if tools else []}))
-    resolution, event = ActionResolutionFlow(MethodBasedResolutionEngine(world_state=world), world_state=world,
-        event_history=history).execute_with_result(attempt, simulation_tick=clock.capture())
-    assert event is not None
-    processor.dispatch_with_evidence(event)
+    flow=assemble_result_runtime(world,clock,history,store,fence,processor,agents,
+        MethodBasedResolutionEngine(world_state=world))
+    with fence.operation():
+        resolution,event=flow.execute_with_result(attempt,simulation_tick=clock.capture())
+        assert event is not None
+        processor.dispatch_with_evidence(event)
+        from contextvars import copy_context
+        processor._test_original_context=copy_context()
     return world, history, resolution, processor
 
 
@@ -192,9 +201,9 @@ def test_real_runtime_installation_save_restore_and_fork_preserve_json_objects(t
     with runtime.write_fence.operation():
         attempt = ActionPipeline().create_attempt(ActionProposal("json-open", actor, "Try opening", [door_id],
             {"method":"use key to unlock and open the door", "tools":[tool_id]}))
-        result, event = ActionResolutionFlow(MethodBasedResolutionEngine(world_state=world), world_state=world,
-            event_history=runtime.context.event_history).execute_with_result(attempt,
-                simulation_tick=runtime.context.clock.capture())
+        from _authorized_result_support import SelectedResultFlow
+        result,event=SelectedResultFlow(runtime,MethodBasedResolutionEngine(world_state=world)).execute_with_result(
+            attempt,simulation_tick=runtime.context.clock.capture())
         assert result.success and event is not None
         runtime.event_processor.dispatch_with_evidence(event)
     assert world.environment[door_id].is_open
@@ -235,7 +244,10 @@ def test_observation_evidence_without_actual_delivery_is_not_presented(capsys):
     context = run(FIXTURE, "visit")
     output = capsys.readouterr().out
     assert "凹齿" in output and "Committed door result: True" in output
-    assert len(context.event_history.get_events()) == 3
+    # Two object views, the required authorized mechanism view, and one action.
+    assert len(context.event_history.get_events()) == 4
+    assert sum(e.type=='resolution' for e in context.event_history.get_events())==1
+    assert sum(e.type=='environment_state_observed' for e in context.event_history.get_events())==1
     context.observation_store = ObservationStore()
     pipeline = PresentationPipeline.for_runtime(context, InMemoryChatOutputGateway(context))
     assert pipeline.publish_event("view:tool:detail").messages == ()
@@ -246,7 +258,9 @@ def test_repeated_committed_result_does_not_reapply_physics():
     event, = history.get_events()
     state = world.environment
     record = history.get_persistence_record(event.id).to_json_record()
-    processor.dispatch_with_evidence(event)
+    # Retry the completed operation in its original captured lifecycle, never
+    # replace an old request's permit with a newly issued one.
+    processor._test_original_context.run(processor.dispatch_with_evidence,event)
     assert len(history.get_events()) == 1
     assert world.environment == state
     assert history.get_persistence_record(event.id).to_json_record() == record

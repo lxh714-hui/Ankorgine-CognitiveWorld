@@ -1,5 +1,575 @@
 # Repository Status
 
+## P4.18 — Final independent re-acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [OD-5 stranded obligations](ARCHITECTURE.md#p418--od-5-stranded-obligations). This supersedes the P4.18 planning status recorded at P4.17.
+
+**P418-F01 closed.** The initial audit rejected S2 because a successful incumbent leave still appeared to owe physical Session Close. Independent re-acceptance verified the same Session during Runtime freeze and after return. While in progress, the residual and path finding stayed `UNKNOWN`. Once Session Close, Coordinator Close and Runtime freeze all returned without failure, the residual became `NONE` and the path finding became `NOT_APPLICABLE`. The original Gateway stage remained `NOT_ENTERED` and its independent shutdown call remained `BLOCKED`. Another Session cannot discharge that obligation. A late return between samples invalidates the old observation.
+
+Independent runs used Python 3.14.7, pytest 9.1.1 and PySide6 6.12.0. Both overlapping suites had zero failures, errors, skips, XFAILs and XPASSes. The separate physical-close probe is excluded from these counts.
+
+| Suite | Collected | Selected | Passed | Duration | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P4.18 targeted including six P418-F01 cases | 580 | 38 | 38 | 2.71 s | 0 |
+| Five-module compatibility | 635 | 635 | 635 | 24.22 s | 0 |
+
+### P4.18 accepted file identities
+
+| File | SHA-256 |
+| --- | --- |
+| `src/anchor_desktop/app.py` | `2B63B11024F5A4C2E441C65954A17258E39D6BEC73FC1F26A4DA8A0CDDE8DB1C` |
+| `src/anchor_desktop/product_gateway.py` | `31E83C28B391CD8EC30D8ECE80F2F51B6E9E15EB4CF1BADA58E4F03A6BD03080` |
+| `tests/test_anchor_opening.py` | `B4ADB996F2C1630A6A00B8F1AF8A16A90EEB7162CBF84C1D9B6DDC17BFF3828E` |
+| `tests/test_creation_custody.py` | `3D77C49C3783C0DC3FC1DADC4E3A1083786C35383C2CB5751E1F6508A49435C8` |
+| `tests/test_creation_release_boundary.py` | `683589D442A08AB1AB5994AF2A7EC287DCC4A48EB0B40D69125581F49C60FB9A` |
+| `tests/test_player_vertical_slice.py` | `CB2486D68FCDA639E16E8724725A1497C84396741049385008171C9DB9A998F2` |
+
+### P4.18 acceptance limits
+
+- Only the six OD-5 scenarios reachable from existing roots are covered. Local revalidation cannot prove global atomicity, complete historical discovery or global closure.
+- The exclusive shutdown call finding does not prove Executor termination. Other paths can remain unresolved even after an original invocation expires.
+- F03 uses a controlled diagnostic record for missing Owner evidence. S5 has limited direct end-to-end coverage. Complete business delivery ownership and all lawful delivery paths remain unproved.
+- No successor, takeover, automatic recovery, retry or release authority was added. `creation_exit_ready()` is unchanged. Original cancellation attribution remains `UNKNOWN`. Formal Attempt conclusions remain `NOT_ESTABLISHED`.
+- Capture and Checkpoint were absent at re-acceptance. Preservation covers available snapshots only. `PROVENANCE-UNRESOLVED` is preserved.
+
+| Independent evidence | Status |
+| --- | --- |
+| Provider service instance ownership | UNKNOWN |
+| Server-side execution outcome | UNKNOWN |
+| Provider termination | UNKNOWN |
+| Worker Coverage | UNKNOWN |
+| Executor Termination | UNKNOWN |
+| Actual presentation | UNKNOWN |
+| User acknowledgement | UNKNOWN |
+
+Prior acceptances and OD-1 through OD-7 remain in force. OD-6 remains `DIRECTION APPROVED ONLY`. D3 remains `PARTIALLY CLOSED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.19 is `NOT STARTED`.
+
+## P4.17 — Final independent acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [CreationAttempt applicability diagnostics](ARCHITECTURE.md#p417--creationattempt-applicability-diagnostics). This supersedes the P4.17 planning status recorded at P4.16. The original Gateway Owner can inspect P01 and GC-2A applicability and evidence gaps per Attempt.
+
+**P417-F01 closed.** Independent re-acceptance covered cancellation by shutdown followed by a repeated request, direct Future cancellation followed by a repeated request, shutdown winning after request recording, and ordinary synchronous cancellation (F01-A through F01-D). The request, callback and return facts retain their original order. A successful return cannot identify who first cancelled the Future. Original cancellation source remains `UNKNOWN` even after the call result becomes available.
+
+Independent re-acceptance used Python 3.14.7, pytest 9.1.1 and PySide6 6.12.0. Both overlapping runs had zero failures, errors, skips, XFAILs and XPASSes.
+
+| Suite | Collected | Selected | Passed | Duration | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P4.17 targeted | 336 | 36 | 36 | 2.08 s | 0 |
+| Five-module compatibility | 597 | 597 | 597 | 23.58 s | 0 |
+
+### P4.17 accepted file identities
+
+| File | SHA-256 |
+| --- | --- |
+| `src/anchor_desktop/product_gateway.py` | `E10AF680FFDD3A23B93207E0D019A1CDDE791C4961A1C5EC8DC10143BA919CB5` |
+| `src/cognitive_world/runtime/creation_custody.py` | `EB63BC881478CA2BE64EA00A27351DB56C1ABE548C1EE31C9295926E4C8E4F0C` |
+| `tests/test_creation_custody.py` | `053AAA70845E261426C742F6CCE3B6CD144DC9627A3F1825235DB540903BB374` |
+| `tests/test_creation_release_boundary.py` | `9B144B2891C28E0EFFA31C749306DF727735A96907EADFFCDA059C3A51E49019` |
+
+### P4.17 acceptance limits
+
+- P01 can reach candidate status only. GC-2A lacks positive qualification. Local validity cannot prove complete accounting of observers, queue residue, creation effects, Warmup or other outstanding obligations.
+- Formal conclusion remains `NOT_ESTABLISHED`. The review leaves `creation_exit_ready()` unchanged and grants no new lifecycle, successor, release or exit authority.
+- Preservation covers available local snapshots. Capture and Checkpoint were absent at re-acceptance. Historical continuity remains unproved. `PROVENANCE-UNRESOLVED` is preserved.
+
+| Independent evidence | Status |
+| --- | --- |
+| Provider service instance ownership | UNKNOWN |
+| Server-side execution outcome | UNKNOWN |
+| Provider termination | UNKNOWN |
+| Worker Coverage | UNKNOWN |
+| Executor Termination | UNKNOWN |
+| Actual presentation | UNKNOWN |
+| User acknowledgement | UNKNOWN |
+
+Prior acceptances and OD-1 through OD-7 remain in force. OD-6 remains `DIRECTION APPROVED ONLY`. D3 remains `PARTIALLY CLOSED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.18 is `NOT STARTED`.
+
+## P4.16 — Final independent acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [local responsibility root coverage](ARCHITECTURE.md#p416--local-responsibility-root-coverage). This supersedes the P4.16 planning status recorded at P4.15. The audit verified original Attempt and Slot publication identity, retirement intervals, late Batch attribution and the distinction between missing, stale and conflicting evidence.
+
+Independent runs used Python 3.14.7, pytest 9.1.1 and PySide6 6.12.0. All had zero failures, errors, skips, XFAILs and XPASSes. Suites overlap.
+
+| Suite | Collected | Selected | Passed | Duration | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P4.16 targeted | 344 | 24 | 24 | 5.00 s | 0 |
+| P4.15 targeted | 418 | 33 | 33 | 2.76 s | 0 |
+| P4.9 related | 411 | 19 | 19 | 2.27 s | 0 |
+| Publisher lock order | 18 | 18 | 18 | 2.33 s | 0 |
+| Five-module compatibility | 561 | 561 | 561 | 24.21 s | 0 |
+
+### P4.16 accepted file identities
+
+| File | SHA-256 |
+| --- | --- |
+| `src/anchor_desktop/app.py` | `0FFD5D63DCF432B92C92B7E9D4287695EDA90E80A8B6E507DFAEAD264072B471` |
+| `src/cognitive_world/runtime/recovery.py` | `D1172CEDB77A89452183A8A87B549F01EF5C79E374E57391B1E223C21F167F0F` |
+| `tests/test_creation_custody.py` | `9FC44520BA98B511835F8C1143F329143F37B3F333BCB567B8891215197341A1` |
+| `tests/test_runtime_reconstruction.py` | `5B82A92F116E6B86DFE68F6C413B1D00E52C9CEB32E31FD11D86872F65E0C0A4` |
+
+### P4.16 acceptance limits
+
+- Coverage ends at reachable local roots. Missing retired Runtime identities remain `UNKNOWN`. Local checks cannot certify a globally atomic snapshot or a complete responsibility inventory.
+- The observer adds no long-lived strong references, retirement custody or persistence. Reading history grants no takeover, cancellation, recovery, termination, formal release or Application Exit authority.
+- Real recovery tests included consecutive swaps. Some Application tests injected failed-swap records with real Scheduler receipts. Full desktop recovery and concurrent UI combinations remain unverified.
+- Preservation covers the available implementation and audit snapshots. Capture and Checkpoint were absent. Historical continuity remains unproved. `PROVENANCE-UNRESOLVED` is preserved.
+
+| Independent evidence | Status |
+| --- | --- |
+| Provider service instance ownership | UNKNOWN |
+| Server-side execution outcome | UNKNOWN |
+| Provider termination | UNKNOWN |
+| Worker Coverage | UNKNOWN |
+| Executor Termination | UNKNOWN |
+| Actual presentation | UNKNOWN |
+| User acknowledgement | UNKNOWN |
+
+Prior acceptances and OD-1 through OD-7 remain in force. OD-6 remains `DIRECTION APPROVED ONLY`. D3 remains `PARTIALLY CLOSED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.17 is `NOT STARTED`.
+
+## P4.15 — Final independent re-acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [cross-component responsibility diagnostics](ARCHITECTURE.md#p415--cross-component-responsibility-diagnostics). This supersedes the P4.15 planning status recorded at P4.14.
+
+The initial audit rejected P415-F01 because the Application input row lost a conflict first detected during revalidation. After repair, the independent D02 timing probe observed `UNKNOWN` then `CONFLICT` for the same original Operation. Its final input row retained `CONFLICT` with reason `input_history` and all three drift reasons (`input_history`, `root_changed`, `cursor_version`). The first sample's storage failure remained attributable without inventing a receipt.
+
+The final independent rerun used Python 3.14.7, pytest 9.1.1 and PySide6 6.12.0. All runs had zero failures, skips, XFAILs and XPASSes. D02 was a separate repeat of an existing case.
+
+| Suite | Collected | Selected | Passed | Duration | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P4.15 targeted | 402 | 33 | 33 | 2.44 s | 0 |
+| Five-module compatibility | 545 | 545 | 545 | 21.23 s | 0 |
+| D02 controlled interleaving | 1 | 1 | 1 | 1.11 s | 0 |
+
+### P4.15 accepted file identities
+
+| File | SHA-256 |
+| --- | --- |
+| `src/anchor_desktop/app.py` | `977D11F901AD592727FCF871C868D4F689A0E66325012AF99EEF0675E6C5DA5D` |
+| `src/anchor_desktop/product_gateway.py` | `8463760CA4D623CA0CA7193F18E1D9658EEA10FA9E5E04C0357E982C24EA4196` |
+| `tests/test_anchor_new_world_host.py` | `90C4958C5B8037D98D18D886E099C987582A05B899580BB70AFFC543281E7B17` |
+| `tests/test_creation_custody.py` | `EA4EA1E247EB9C28C0E9E61C6A42BB2D1D350D4F0BA6A693DF2954E533010926` |
+| `tests/test_creation_release_boundary.py` | `3AA1A92746E894BF3F9878DBC54F222E2A6F4F71ABFCB44EF7CFE59241CBA98D` |
+
+### P4.15 acceptance limits
+
+- Existing roots bound discovery. Unreachable historical obligations may remain. Independent local checks cannot establish global atomicity, complete scope closure or formal release.
+- Preservation covers the available implementation, repair and audit snapshots. Capture and Checkpoint were absent. Historical continuity remains unproved. `PROVENANCE-UNRESOLVED` is preserved.
+
+| Independent evidence | Status |
+| --- | --- |
+| Provider service instance ownership | UNKNOWN |
+| Server-side execution outcome | UNKNOWN |
+| Provider termination | UNKNOWN |
+| Worker Coverage | UNKNOWN |
+| Executor Termination | UNKNOWN |
+| Actual presentation | UNKNOWN |
+| User acknowledgement | UNKNOWN |
+
+Prior acceptances and OD-1 through OD-7 remain in force. OD-6 remains `DIRECTION APPROVED ONLY`. D3 remains `PARTIALLY CLOSED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.16 is `NOT STARTED`.
+
+## P4.14 — Final independent re-acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [original player Task evidence](ARCHITECTURE.md#p414--original-player-task-evidence). This supersedes the P4.14 planning status below. P414-F01 corrected attribution of output receipts, storage recording failures and consumption when independent publishers use the same request number. Unverified origin remains `UNKNOWN`. Known source conflicts remain `CONFLICT` even when receipt recording failed.
+
+The independent rerun used Python 3.14.7, pytest 9.1.1 and PySide6 6.12.0. Both runs had zero failures, skips, XFAILs and XPASSes.
+
+| Suite | Collected | Selected | Passed | Duration | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P4.14 targeted | 260 | 35 | 35 | 3.38 s | 0 |
+| Five-module compatibility | 524 | 524 | 524 | 23.80 s | 0 |
+
+### P4.14 accepted file identities
+
+| File | SHA-256 |
+| --- | --- |
+| `src/anchor_desktop/product_gateway.py` | `F901302E95349D325FFF59BEF46A7F0F6A29E847A9FEE3DB7CDE7D65D29E9477` |
+| `src/cognitive_world/player/async_coordinator.py` | `CF4A62A1939B268B6858E61FE4CD62187897AAACD31D536CE6620FF0BDF4A3EF` |
+| `src/cognitive_world/player/service.py` | `5C404708E44814A11C9AD98094FC2B05AE3033CA6C35DDE0F813E36D9504B639` |
+| `tests/test_anchor_new_world_host.py` | `7FAF741B1DC73AE717FA7F2534E0971DF7814278BF1E7E8A9DA601B99B716024` |
+| `tests/test_player_vertical_slice.py` | `CBE72824F3297D547C71013E213E4D452414EB31612A885D3E68790D9326D065` |
+
+### P4.14 acceptance limits
+
+- Matching depends on retained in-process issuance identity. If copying loses that identity, attribution remains unverified. No cross-process proof is claimed.
+- The 35 targeted cases include 24 earlier cases and 11 P414-F01 regressions focused on Observation. Narrative fallback, clarification and action feedback share the checked implementation and received static review without the same full fault matrix.
+- Preservation evidence covers the available repair and audit snapshots. Capture and Checkpoint were absent. Historical continuity remains unproved. `PROVENANCE-UNRESOLVED` is preserved.
+
+| Independent evidence | Status |
+| --- | --- |
+| Provider service instance ownership | UNKNOWN |
+| Server-side execution outcome | UNKNOWN |
+| Provider termination | UNKNOWN |
+| Worker Coverage | UNKNOWN |
+| Executor Termination | UNKNOWN |
+| Actual presentation | UNKNOWN |
+| User acknowledgement | UNKNOWN |
+
+Prior acceptances and OD-1 through OD-7 remain in force. OD-6 remains `DIRECTION APPROVED ONLY`. D3 remains `PARTIALLY CLOSED`. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.15 is `NOT STARTED`.
+
+## P4.13 — Final independent re-acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [Opening and player output receipts](ARCHITECTURE.md#p413--opening-and-player-output-delivery-receipts). The final repair preserved original generations across failed receipt publication and matching sends. Eight independent combinations and two player task probes confirmed single storage. These probes are separate from the pytest counts.
+
+| Independent validation | Collected | Selected | Passed | Failed | Duration | Exit code |
+|---|---:|---:|---:|---:|---:|---:|
+| P4.13 targeted | 277 | 57 | 57 | 0 | 3.64 s | 0 |
+| Five-module compatibility | 510 | 510 | 510 | 0 | 21.64 s | 0 |
+| Related pages | 113 | 113 | 112 | 1 | 10.94 s | 1 |
+| Presentation | 11 | 11 | 3 | 8 | 1.02 s | 1 |
+| Isolated pre-P4.13 comparison | 12 | 12 | 3 | 9 | 1.73 s | 1 |
+
+All runs had zero skips, XFAILs and XPASSes. The targeted run deselected 220 cases. Suite counts overlap. These are historical independent results. Archival did not rerun tests.
+
+### P4.13 baseline failure attribution
+
+The isolated comparison verified the eight pre-implementation file hashes and 194 imported module identities. All nine failures matched by test identity, failing statement, exception and short traceback after path normalization. They remain open technical debt.
+
+- `tests/test_anchor_desktop_migration.py::test_core_import_has_no_desktop_dependency` failed the import assertion at line 319. The existing example in `src/cognitive_world/examples/json_objects.py` imports `anchor_desktop.host` at lines 45 and 54.
+- The following eight tests in `tests/test_presentation_safety.py` failed in `_scene` at line 81 before reaching output handling. Runtime admission at `src/cognitive_world/runtime/runtime.py:133` raised `PermissionError: PlayerSession requires trusted Runtime admission`.
+
+  - `test_production_event_to_player_chat_vertical_slice`
+  - `test_agent_without_authorized_observation_receives_empty_output`
+  - `test_roleplay_session_cannot_override_controlled_character_at_call_site`
+  - `test_director_mode_is_denied_without_an_explicit_policy`
+  - `test_observer_mode_uses_its_host_bound_view_agent_without_control_authority`
+  - `test_manual_event_and_event_metadata_do_not_create_presentation_authority`
+  - `test_hand_built_messages_and_raw_backend_objects_are_rejected_by_gateway`
+  - `test_post_validation_message_tampering_is_rejected_by_gateway`
+
+### P4.13 accepted file identities
+
+| Accepted path | SHA-256 at acceptance |
+|---|---|
+| `src/anchor_desktop/app.py` | `9DF70CB8DBCAB88587AE8B4427AC13246FE4DEA4B4D68CCF1E8147D9359A422B` |
+| `src/anchor_desktop/pages.py` | `2E456AD8F79217336EDAB6FE7DF71BAD766EADC192AFCCE5CA62FD6DC8E48A6A` |
+| `src/anchor_desktop/product_gateway.py` | `7FCB6A68DF2FA8988A2D6C6B9E5DCA3DDFD18AC43A46B3FE09FEFCAC5E3A5E67` |
+| `src/anchor_desktop/widgets.py` | `62A89F7CA3FE19C6D809E4BA0F022A60DE91FEDCF81CC9A8584F4228120DFA66` |
+| `src/cognitive_world/presentation/gateway.py` | `AE07F893CF4E19E754224D45042AE014C9AAEF04FA80486514A77F327A699CBE` |
+| `tests/test_anchor_new_world_host.py` | `C7F188F54CD836DD981581C1E756A8E0B2ED07D161417CE1F43F87C01317C2E0` |
+| `tests/test_anchor_opening.py` | `3559418B995DC3FD8B91197F899C7E03AEAD28367E3102F1F05B86D31522302A` |
+| `tests/test_player_vertical_slice.py` | `1071E5257F914D80469881888895399F78B0A1CE4AE72DBCD31108E8D7193620` |
+
+**Limits.** Partial receipt publication may leave a historical identifier with an `UNKNOWN` outcome. It cannot prove acceptance. No resend, retry, takeover or release authority follows. The audit verified all 1,542 file identities and seven refs. Capture and Checkpoint were absent. The content inventory supports this acceptance. Historical continuity remains unverified and `PROVENANCE-UNRESOLVED` is preserved.
+
+- Actual presentation = `UNKNOWN`
+- User acknowledgement = `UNKNOWN`
+- Service instance ownership = `UNKNOWN`
+- Server execution outcome = `UNKNOWN`
+- Provider termination = `UNKNOWN`
+- Worker Coverage = `UNKNOWN`
+- Executor Termination = `UNKNOWN`
+
+Prior acceptances and OD-1 through OD-7 remain in force. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED`. OD-6 remains `DIRECTION APPROVED ONLY`. P4.14 is `NOT STARTED`.
+
+## P4.12 — Final independent re-acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for per-call local request and connection evidence in Warmup and player input. [Accepted architecture](ARCHITECTURE.md#p412--local-provider-request-and-connection-evidence)
+
+The first audit found that deduplication by exception identity dropped the second close failure when both close calls raised the same instance. The narrow repair limited deduplication to outer Provider propagation. Independent probes verified both paths after successful reads and after a primary read failure. Each close retained its own stage, the exact shared exception and its first traceback. The primary failure survived. The default HTTP path retained its original behavior.
+
+| Independent validation | Collected | Selected | Passed | Duration | Exit code |
+|---|---:|---:|---:|---:|---:|
+| P4.12 targeted regression | 479 | 27 | 27 | 4.11 s | 0 |
+| Five-module compatibility suite | 479 | 479 | 479 | 25.61 s | 0 |
+
+Both runs had zero failures, skips, XFAILs and XPASSes. The 27 targeted cases are included in the compatibility suite. The audit ran outside the repository and verified imported module paths and hashes.
+
+| Accepted path | SHA-256 at acceptance |
+|---|---|
+| `src/cognitive_world/dialogue/ollama.py` | `BE79192D985E4ACC5CED320FB1C14D259003882EE4DFCD8E25DFD676D8B1B12B` |
+| `src/anchor_desktop/model_warmup.py` | `8B0CF3458D38448746D26B89A8A657528B025740D46D98AFD2B7EC3F119F402A` |
+| `src/cognitive_world/player/input_understanding.py` | `9F91A2C8C24B8414547ABB5B5514BF2929C3CF3BDFCCA21804BA249C5273E0FA` |
+| `src/cognitive_world/player/service.py` | `370CA012097CAA3557A93DD85110DB477350345B8C3222028C9429756C14F653` |
+| `src/cognitive_world/player/async_coordinator.py` | `66A47D145FCFDBA352F3FA2FA9B846102603B709F6B85E8217FA4255A1C64B9B` |
+| `tests/test_creation_custody.py` | `1ABC0998DEED0237ABDB688D643EB39C02E7B2039600558089943608AAB91951` |
+| `tests/test_player_vertical_slice.py` | `067172DC7DB0C09CB8675F69D44EC4EF003304A2A71FBD3F87C49779F5569333` |
+
+**Preservation limitation.** The repair closing snapshot held eight refs. At re-acceptance opening the Checkpoint targeting `c333afc9633f0cee7c1decbbefd7b5026639f7f1` was absent. Its disappearance remains unexplained. All 1,542 file identities matched the repair closing snapshot. The seven remaining refs and complete file inventory were stable throughout re-acceptance. The acceptance relies on the verified content inventory. `PROVENANCE-UNRESOLVED` is preserved.
+
+- Service ownership = `UNKNOWN`
+- Server execution = `UNKNOWN`
+- Provider termination = `UNKNOWN`
+- Worker Coverage = `UNKNOWN`
+- Executor Termination = `UNKNOWN`
+
+Prior acceptances and OD-1 through OD-7 remain in force. No service termination authority is granted. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED`, OD-6 remains `DIRECTION APPROVED ONLY`, and P4.13 is `NOT STARTED`.
+
+## P4.11 — Owner decisions on Worker coverage and Executor termination
+
+The Project Owner accepted the read-only contract review as **ACCEPT WITH EXPLICIT LIMITATIONS**. The one-time archival baseline was the in-memory content Tree `3c216766d4bbd013a719172d706aa24bf9faeddf`, verified against the review snapshot. [Technical basis](ARCHITECTURE.md#p411--limits-of-executor-evidence)
+
+### OD-P4.11-01 — Accept the limits of the current public interfaces
+
+- **Worker Coverage = UNKNOWN.** An empty registration history cannot establish zero Workers. The termination of every registered thread leaves the completeness of the startup history unproved.
+- **Executor Termination = UNKNOWN.** A return from `shutdown(wait=False)`, completion of all Futures, or settlement of Relay obligations cannot establish that the Executor has terminated and released its resources.
+
+Keep these findings independent. Repeated sampling, waiting, or combining existing snapshots cannot supply the missing evidence.
+
+### OD-P4.11-02 — Defer execution facility changes
+
+The Owner withheld authorization to replace ThreadPoolExecutor, introduce a custom Executor or global Worker registry, or add protocols for Worker startup coverage or facility termination confirmation. Existing Gateway and Coordinator Close ordering, Production Relay Seal, and Application Exit paths retain their approved boundaries. No additional shutdown or join is authorized.
+
+Any future request for positive proof requires a separate facility capability assessment and independent Owner approval. The assessment must address Python 3.10+ compatibility, complete Worker startup records, proof that startup admission is permanently closed, the issuer of termination confirmation, coverage of all accepted work, Worker termination and resource release, and separation of evidence reads from lifecycle operations. This decision grants no future implementation authority.
+
+Prior acceptances, including F1, F2 and P4.3 through P4.10, and OD-1 through OD-7 remain in force. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED`, OD-6 remains `DIRECTION APPROVED ONLY`, and P4.12 is `NOT STARTED`. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.10 — Final independent acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for exact registered Worker termination evidence in the Gateway and Coordinator. [Accepted architecture](ARCHITECTURE.md#p410--accepted-worker-thread-termination-evidence)
+
+Independent probes verified isolation of same-name pools, original Executor binding, partial registration failure with separate secondary failure evidence, and zero sampling of unconfirmed registrations. Recursive lock ownership prevented live sampling. A concurrent generation change invalidated a negative liveness sample as `STALE`. Unverified states remained `UNKNOWN`. The Gateway regression confirmed a live Worker after Future completion and shutdown return while a callback was blocked, followed by termination of that exact Thread.
+
+| Independent validation | Collected | Selected | Passed | Duration | Exit code |
+|---|---:|---:|---:|---:|---:|
+| P4.10 targeted regression | 453 | 15 | 15 | 2.87 s | 0 |
+| Five-module compatibility suite | 453 | 453 | 453 | 27.07 s | 0 |
+
+Both runs had zero failures, skips, XFAILs, and XPASSes. The 15 targeted cases are included in the compatibility suite. The audit ran outside the repository with Python 3.14.7, pytest 9.1.1, and PySide6 6.12.0. Imported module paths and hashes were verified.
+
+| Accepted path | SHA-256 at acceptance |
+|---|---|
+| `src/cognitive_world/player/async_coordinator.py` | `6E37D99C171AA380602ECED960BA50D6B95F10A758B6926D55649688F703D037` |
+| `src/anchor_desktop/product_gateway.py` | `2EDFF822BA310DF7050046FB6A8AEAF200490C5A43515BD4758E41C4FDF023B8` |
+| `tests/test_creation_custody.py` | `34DA5929ACF85020AAD3EF611BB7C1CE658D76BC1A19AAB4115AC87B99B81797` |
+| `tests/test_player_vertical_slice.py` | `F6FA0A480A52906C27563A35E11E915F4D924784830FD1A433CFB198CE777B20` |
+
+Acceptance is limited to registered Workers with confirmed startup and revalidated thread evidence. Worker coverage completeness and Executor termination remain `UNKNOWN`. No additional shutdown or join is authorized. Prior acceptances and OD-1 through OD-7 remain in force. Production Relay remains `OPEN`, D3 remains `PARTIALLY CLOSED`, and OD-6 remains `DIRECTION APPROVED ONLY`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.9 — Final independent re-acceptance
+
+The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for Scheduler history custody through ActiveRuntimeSlot, the exact bound Session / CreationAttempt, and independent Scheduler receipts. The P4.8 entry below preserves its status at the time of that acceptance. [Accepted architecture](ARCHITECTURE.md#p49--accepted-local-scheduler-history-custody)
+
+Independent probes verified `CONFLICT` with prior evidence preserved on source or batch mismatch, `STALE` on lock contention with the last verified timestamp and known late results, and generation-scoped custody `UNKNOWN` on pre-write and partial-write Slot failures. The probes also verified that recovery publication and the original Session Close result or exception remain intact when evidence handling fails.
+
+| Independent validation | Collected | Passed | Failed | Exit code |
+|---|---:|---:|---:|---:|
+| P4.9 targeted regression | 403, with 19 selected | 19 | 0 | 0 |
+| Seven-module compatibility suite | 403 | 403 | 0 | 0 |
+| Candidate Scheduler and Runtime suite | 348 | 334 | 14 | 1 |
+| Approved pre-change Scheduler and Runtime suite | 279 | 265 | 14 | 1 |
+
+The audit ran outside the repository under Python 3.14.7, pytest 9.1.1, and PySide6 6.12.0, with imported module paths and hashes verified. All 14 failures match the approved pre-change Tree `c333afc9633f0cee7c1decbbefd7b5026639f7f1` by test identity, failure assertion, exception type, and traced call path. One test in `test_conflict_opportunity_scheduler.py` raises `KeyError` for missing `decision_trace`. The other 13 retain the Runtime B3 issuer rejection path and their respective downstream assertions, across `test_runtime_agent_execution.py` (1), `test_runtime_content_commit_boundary.py` (1), `test_runtime_content_installation.py` (4), `test_runtime_event_dispatch.py` (3), `test_runtime_full_loop.py` (1), and `test_scenario_runtime.py` (3). This attribution leaves the 14 failures outstanding as baseline defects.
+
+| Accepted remediation path | SHA-256 at acceptance |
+|---|---|
+| `src/cognitive_world/runtime/recovery.py` | `202291CFD4B849231F4737B5D822518FFEA105A78B2CB8E8D1CD34BB7622A70C` |
+| `src/cognitive_world/runtime/scheduler.py` | `16AAF05F7D4144C1ECA8EDBFE000E32C9A1DCC41FCBC7CB2132EF6460DDF359A` |
+| `tests/test_runtime_reconstruction.py` | `B4A218962192F3FA5DA1DE9E7AFC5A9D696A7E4C90C8AA3A2EFA27F509A33612` |
+| `tests/test_scheduler.py` | `44F9F4DFBD7997AD5B59B307C14B7D8C0371A3E6E9F74801353FAA320D8BC06E` |
+
+Acceptance covers in-process, read-only local custody. Missing coverage stays `UNKNOWN`. Durable or global discovery, complete history, lifecycle disposition, and formal responsibility release remain outside this acceptance. Prior acceptances and OD-1 through OD-7 remain in force. Production Relay remains `OPEN`, D3 remains `PARTIALLY CLOSED`, and OD-6 remains `DIRECTION APPROVED ONLY`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.8 — Final independent re-acceptance
+
+P4.8 is **ACCEPT WITH EXPLICIT LIMITATIONS**. Independent re-acceptance verified Scheduler occurrence identity, exact Scheduled Object references, localized ambiguity, and caller-list detachment. The accepted contract records unproven batch attribution as `UNKNOWN`. [Accepted architecture](ARCHITECTURE.md#p48--accepted-scheduler-occurrence-attribution)
+
+| Independent validation | Passed | Failed |
+|---|---:|---:|
+| Unobservable removal and restoration probes | 12 | 0 |
+| Existing ambiguity and reinsertion regressions | 8 | 0 |
+| Local attribution regressions | 10 | 0 |
+| P4.8 targeted suite | 56 | 0 |
+| Five-module compatibility suite | 437 | 0 |
+| Candidate Scheduler and Runtime suite | 321 | 14 |
+| Approved pre-change Scheduler and Runtime suite | 265 | 14 |
+
+All 14 failures matched the approved baseline by test identity, failing assertion, and traced call path. The shared tests had identical outcomes. The approved pre-change comparison Tree was `c333afc9633f0cee7c1decbbefd7b5026639f7f1`. The accepted candidate is identified by the independent re-acceptance inventory. The following SHA-256 values record file identity at acceptance.
+
+| Accepted path | SHA-256 at acceptance |
+|---|---|
+| `src/cognitive_world/runtime/agent_scheduler.py` | `C3D5B7C920058699B522F3C807674D1520524B21F0D35B0A32449E63B78BCD7B` |
+| `src/cognitive_world/runtime/scheduler.py` | `FC53AD7260C12194F83173E48416D64485F60068F2AE0AF748ECB441B7812AFA` |
+| `tests/test_scheduler.py` | `CAA8AD808532BB83AB2D5CDC16A250465DA07A6453E543FD314783DCA5941054` |
+
+Historical discovery after the Scheduler lifetime remains unresolved. The complete historical P4.8 design manifest is unavailable. This acceptance covers the recorded candidate and leaves full historical preservation unverified. It grants no lifecycle termination, formal responsibility release, or successor authority.
+
+Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. D3 remains `PARTIALLY CLOSED` and OD-6 remains `DIRECTION APPROVED ONLY`. P4.9 is `NOT STARTED`. Prior acceptances and OD-1 through OD-7 remain in force. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.7 — Final independent acceptance
+
+P4.7 is **ACCEPT WITH EXPLICIT LIMITATIONS**. The accepted scope covers historical Job responsibility, exact startup-failure preservation, `UNKNOWN` worker entry and body exit after ambiguous start, and read-only Application aggregation. The initial audit accepted historical coverage and aggregation while identifying two startup evidence gaps. Final independent re-acceptance closed both gaps. The subsequent repeat validation verified the same candidate and made no edits. [Accepted architecture](ARCHITECTURE.md#p47--accepted-warmup-historical-job-responsibility-coverage)
+
+| Run | Focused passed | Compatibility passed | Failures, skips, XFAILs and XPASSes | Exit codes |
+|---|---:|---:|---|---|
+| Final independent re-acceptance | 19 in 0.91 s | 437 in 16.27 s | Zero | 0, 0 |
+| Subsequent repeat validation | 19 in 1.03 s | 437 in 16.18 s | Zero | 0, 0 |
+
+The 19 focused cases are included in the five-module compatibility run. Both validations used Python 3.14.7 and pytest 9.1.1.
+
+| Accepted path | SHA-256 |
+|---|---|
+| `src/anchor_desktop/model_warmup.py` | `99EAA26E4D1E013D2EE11D014186DF257C762AD971F8EED0EB3CFE82A68EE581` |
+| `src/anchor_desktop/app.py` | `2326CF0A9A68B0BE8ADAF5AACFEA151E87588F2B6B30E8DF0B2C6E972AD62CCC` |
+| `tests/test_creation_custody.py` | `1B90C70E1C74B5662D6A694996C001DC16DCC6E7D4B37F9B086B8657DD6A5E88` |
+| `tests/test_creation_release_boundary.py` | `75CD350A7981AA5AD7ED481B0F3D4D23E437E5DD25F685353363DE1E8B8FE795` |
+
+Historical admissions are retained for the process lifetime, with linear storage growth. The archive establishes discoverability and evidence coverage. Formal responsibility release remains unresolved. Prior acceptances and OD-1 through OD-7 remain in force. Production Relay remains `OPEN`, D3 `PARTIALLY CLOSED`, OD-6 `DIRECTION APPROVED ONLY`, and Application Exit `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.6-B — Final independent re-acceptance
+
+The Project Owner ratified the final independent verdict of **ACCEPT**. B1 trusted seal issuer and exact custody authorization, B2 relay admission and incumbent continuation, and B3 required-stage evidence and owner-local validation each received **ACCEPT**. The P4.6-A entry below retains its historical handoff status and explicit A2 coverage limitation. [Accepted architecture](ARCHITECTURE.md#p46-b--accepted-local-relay-seal-and-closure-evidence)
+
+The re-acceptance verified that trusted construction establishes the original Gateway issuer and that a single live request binds the exact fully published Session and Coordinator. Ordinary Close preserves relay admission. A valid final seal rejects fresh completion requests before any Future or callback is created, and admitted relays can finish only within their original authority. The collision regression verifies that a later-settled handoff cannot supply evidence for unentered required Close stages, including executor shutdown. Producer exclusion, child settlement, and evidence validity are evaluated independently.
+
+### Independent regression evidence
+
+Windows, Python 3.14.7, pytest 9.1.1, PySide6 / Qt 6.12.0, and pytest-qt 4.5.0.
+
+| Regression | Collected | Selected | Passed | Failed | Skipped | XFAIL | XPASS | Exit | Duration |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Targeted P4.6-B | 314 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 1.90 s |
+| Five-module compatibility | 418 | 418 | 418 | 0 | 0 | 0 | 0 | 0 | 18.66 s |
+
+The scopes overlap. The compatibility run comprised `test_creation_custody.py`, `test_creation_release_boundary.py`, `test_player_vertical_slice.py`, `test_anchor_opening.py`, and `test_anchor_management.py`. These are the independent re-acceptance results.
+
+### Accepted file identities
+
+| Path | Independently verified SHA-256 |
+|---|---|
+| `src/anchor_desktop/product_gateway.py` | `E91D78AE6E6B920EEE05FB410EFD3B7076650AF2EFCF78E978802FEBC202A959` |
+| `src/cognitive_world/runtime/creation_custody.py` | `BD53934A827E5B713ACB5F73263E1A1E42C1B0EB69CC5020606DC60EF1F5EDDB` |
+| `src/cognitive_world/player/async_coordinator.py` | `AD9196951806CB86FF4705794CE91512191BAA6E2C7DC4F89A94E883613D6B21` |
+| `tests/test_creation_custody.py` | `ADAFFD0E4F9F19A8A3E6A6CEC0271DE89645DBF242BAD6CD6F23AE0099EAA505` |
+| `tests/test_player_vertical_slice.py` | `5001D8000C7DDD59C97E590804C97FA2E2853F05E52A5E3AE431684DE0B8D5F1` |
+
+Independent comparison against the saved remediation-start inventory found exactly the five authorized modifications, with zero additions or deletions. The independent audit's opening and closing snapshots matched across all 1,542 file identities and Git state.
+
+**Production status.** Acceptance covers the local mechanism. No production seal trigger exists, and Production Relay remains `OPEN`. P4.6-A remains `ACCEPT WITH EXPLICIT LIMITATIONS`. OD-1 through OD-7 and all prior acceptances remain in force. OD-6 remains `DIRECTION APPROVED ONLY` and D3 remains `PARTIALLY CLOSED`. Application Exit remains `PENDING / UNRESOLVED` under its `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.6-A — Final independent technical acceptance
+
+The Project Owner accepted P4.6-A as `ACCEPT WITH EXPLICIT LIMITATIONS`. A1 exception preservation and initialized-resource discovery are accepted. A2 active Claim semantics retains its explicit test coverage limitation. The accepted scope covers responsibility identity, discovery, handoff evidence, and failure preservation.
+
+The independent audit verified that the new-world and cold-restore Host paths preserve the exact primary exception and first captured traceback through Attempt finalization. Secondary recording and cleanup failures retain their original boundaries. Gateway discovery uses the exact retained resource and independent initialization evidence to observe Coordinator or Session state when publication of the legacy initialized event fails. Discovery grants no effect authority. The accepted A2 behavior excludes invalidated Claims from active conflict checks while retaining historical settlement evidence.
+
+### Independent regression evidence
+
+Windows, Python 3.12.10, pytest 9.1.1, pytest-qt 4.5.0, and PySide6 / Qt 6.12.0.
+
+| Regression | Collected | Selected | Passed | Failed | Skipped | XFAIL | XPASS | Exit | Duration |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A1 focused | 194 | 19 | 19 | 0 | 0 | 0 | 0 | 0 | 3.46 s |
+| Five-module compatibility | 398 | 398 | 398 | 0 | 0 | 0 | 0 | 0 | 31.34 s |
+
+The compatibility run comprised `test_creation_custody.py`, `test_creation_release_boundary.py`, `test_player_vertical_slice.py`, `test_anchor_opening.py`, and `test_anchor_management.py`. The scopes overlap. The accepted implementation content was reconstructed in memory as `9a92b66caa6d728fac50453d31727030dc21b23d` against remediation-start content `db390a69cba43ab7b301f9eb979e4fdf3feb4cee`. These identify the audited content.
+
+**A2 coverage limitation.** The failed installation and subsequent successful Removal exercise `begin_removal()`. The active-conflict control creates a Claim with the production target, lane, and stages directly through `_operation()`. It verifies conflict enforcement for an active Claim. Full traversal of the `begin_removal()` validation entry is outside the coverage of that control.
+
+**Retained boundaries.** Relay scope remains `OPEN` for previously admitted Tasks after ordinary Coordinator Close. P4.6-B remains `DEFERRED`. D3 remains `PARTIALLY CLOSED` and OD-6 remains `DIRECTION APPROVED ONLY`. Application Exit remains `PENDING / UNRESOLVED` with its `UNCONDITIONAL` veto. Prior acceptances and OD-1 through OD-7 remain in force. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.4-A — Final independent re-acceptance
+
+**Decision.** P4.4-A is `ACCEPT WITH EXPLICIT LIMITATIONS`. The accepted D3-AUTH-01 path establishes the original invocation's Claim lifetime and exact Session disposition authority. The earlier rejection identified a gap between Claim installation and execution cleanup. Independent re-acceptance confirmed that the outer invocation now owns cleanup, including interruption before and after cutoff. [Accepted architecture](ARCHITECTURE.md#p44-a--d3-auth-01-claim-lifetime)
+
+### Independent regression evidence
+
+Python 3.14.7, pytest 9.1.1, PySide6 6.12.0, Qt 6.12.0, and pytest-qt 4.5.0.
+
+| Regression | Collected | Selected | Passed | Exit | Duration |
+|---|---:|---:|---:|---:|---:|
+| Focused D3 | 171 | 28 | 28 | 0 | 3.09 s |
+| Creation custody | 171 | 171 | 171 | 0 | 2.05 s |
+| Five-module compatibility | 368 | 368 | 368 | 0 | 14.23 s |
+
+Every run had zero failures, skips, xfails, and xpasses. The scopes overlap. The compatibility run comprised `test_creation_custody.py`, `test_anchor_opening.py`, `test_anchor_management.py`, `test_creation_release_boundary.py`, and `test_player_vertical_slice.py`. The focused run preserved the previous 19 D3 cases and included nine new deterministic cases. This entry archives those independent runs.
+
+### Accepted content identities
+
+| Path | SHA-256 |
+|---|---|
+| `src/anchor_desktop/product_gateway.py` | `3EC092BC49D9D8BCBAA24595749BA37FCB1C36CC68AA95BFDBA2389E0A97EB73` |
+| `tests/test_creation_custody.py` | `137E746237EBE1E4C50558D8F133458AC58F88A6A700E6A4C3C03354E6B30535` |
+
+The independent audit recomputed pre-remediation Tree `c4dc7e5f96bcfa6c1aa29ecbf62bb0445e66bc0f` and accepted remediation Tree `645c8da1b7810fe169340c075999f163da4e7576`. The recursive comparison found exactly the two modified paths above. All 527 accepted Tree leaves matched the working files. The audit's opening and closing snapshots matched across all 1,540 file identities and Git state. Historical preservation is bounded by the available remediation records and that Tree comparison. The P4.3 entry below records its earlier handoff state.
+
+### Outstanding obligations
+
+There is no successor authority for abandoned invocations, automatic recovery, or general historical Session takeover. Other unpublished Session liabilities remain open where their disposition is unresolved. Formal CreationAttempt responsibility release, Executor termination, Provider termination, destination receipt, and presentation receipt remain unresolved. Local Session Close supplies local evidence. Future completion, worker termination, and Provider termination each require separate evidence. Application Exit stays `PENDING / UNRESOLVED` with its `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved. F1 remains `ACCEPTED`, F2 remains `ACCEPT WITH EXPLICIT LIMITATIONS`, and P4.3 remains `ACCEPTED`.
+
+## P4.3 — Final independent technical acceptance
+
+**P4.3: ACCEPTED.** The accepted scope is component-owned lifecycle observation and the unconditional Application Exit veto. See the [P4.3 architecture](ARCHITECTURE.md#p43--component-owned-lifecycle-evidence).
+
+The initial audit reproduced synchronous callback reentry that sampled Futures and the Timer while the Coordinator retained its outer `RLock` acquisition. The first remediation deferred live sampling on reentry, but independent re-acceptance found that an unmatched release could corrupt the thread-local depth. The final correction validates positive depth and commits the decrement only after the underlying release succeeds. Final independent re-acceptance verified lock ownership at the sampler boundary, recursive release and exceptional exit, injected release failure, both synchronous completion paths, and ordinary unlocked sampling.
+
+These are the final **independent acceptance** results following remediation. The implementation regression was recorded in the implementation report. The focused module is included in the five-module regression count.
+
+| Run | Collected | Passed | Failed | Skipped | XFAIL | XPASS | Duration | Exit |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Player vertical slice | 94 | 94 | 0 | 0 | 0 | 0 | 1.65 s | 0 |
+| Five-module regression | 340 | 340 | 0 | 0 | 0 | 0 | 15.29 s | 0 |
+
+Environment was Python 3.14.7, pytest 9.1.1, PySide6 6.12.0, and pytest-qt 4.5.0. Regression execution stayed within the authorized test runner. Standalone application executions totaled zero.
+
+| Accepted implementation or test file | SHA-256 |
+|---|---|
+| `src/anchor_desktop/app.py` | `D96E3AC1A28EF3FAD61F2CADDB0AB38D786F71EFF5942B7EDE0A78E3F2205027` |
+| `src/anchor_desktop/model_warmup.py` | `2962E162BA4767F514ACAD75CD1557391525AD7AFC2C730D884F49259C88DD26` |
+| `src/anchor_desktop/product_gateway.py` | `7C09A8CF9111B2C92FB7E616F9E7C4176ED184B4C0D52A5DCE5AB8343E1CE8A7` |
+| `src/cognitive_world/player/async_coordinator.py` | `0B4C49E03161803E80F17E494F1BF43FA347342C1D2196764C1AD7A34BE5D40A` |
+| `tests/test_anchor_opening.py` | `E988F8EB7DB2B68C55BBC8FFFF08DF1B265AE36988A7DF69E3CE2FC2D0B0AC56` |
+| `tests/test_creation_custody.py` | `A12D91F4271FDE81B0AB5F5371664FA9CFA56AA5AA92FC61C7BBE73E0CD009F0` |
+| `tests/test_creation_release_boundary.py` | `86D203CFEFA6AF41CB6787C6E68AE99F4345E93C4C60BC3A7A9B7B38EBFCBA63` |
+| `tests/test_player_vertical_slice.py` | `FD1552D6D1D44375D465C662D59B98DA5ADDDF1AA70D47AFA8232D3AFD8FDEAD` |
+
+D3 unpublished Session Close authority, Executor termination, Provider termination, destination receipt, actual page presentation receipt, and formal responsibility release remain `UNRESOLVED`. Application Exit remains `PENDING / UNRESOLVED` and P4.4 remains `NOT STARTED`. F1 remains `ACCEPTED` and F2 remains `ACCEPT WITH EXPLICIT LIMITATIONS`. The accepted content Tree was `b267058cb260e11de4b622fbb2e7f7d98a19cb40`. Reference provenance remains `PROVENANCE-UNRESOLVED`.
+
+## P4.2 F2 — independent technical acceptance
+
+**P4.2 F2: ACCEPT WITH EXPLICIT LIMITATIONS.** The independent review accepted Operation-owned disposition evidence, at-most-once ADOPT/REJECT, Close cutoff ordering, the shared readiness predicate, and single-consumption Opening in the [F2 architecture](ARCHITECTURE.md#p42-f2--gateway-disposition-readiness-and-opening). F1 remains `ACCEPTED`.
+
+**TEST OBSERVATION.** Historical execution from the F2 implementation cycle. The independent review and documentation archival performed no additional test execution.
+
+| Item | Result |
+|---|---|
+| `tests/test_creation_custody.py` | 141 collected / 141 passed |
+| `tests/test_anchor_opening.py` | 28 collected / 28 passed |
+| Total collected / passed | 169 / 169 |
+| Failed / skipped / xfailed / xpassed | 0 / 0 / 0 / 0 |
+| Exit code | 0 |
+| Duration | 3.54 seconds |
+| Environment | Python 3.14.7, pytest 9.1.1, PySide6 6.12.0 |
+
+| Accepted implementation file | SHA-256 |
+|---|---|
+| `src/anchor_desktop/product_gateway.py` | `6761AC0287E2072A46EF2980C3D1F0FC3C2FF675ADE5A11ECC6A660EF8B992EB` |
+| `tests/test_creation_custody.py` | `2276349839653CF85AE2675E07EF0327F67707CAD479FDECD9AE76CDF1E61F0B` |
+| `tests/test_anchor_opening.py` | `E8309DD1B5ADD7842AF08CE89FB3F0B9CDD64AF6E1EB0857518FF306294E8F44` |
+
+**Acceptance limits.** The regression covers concurrent disposition, Close cutoff, partial publication and page construction failure after Opening consumption. Interruption between the consumption mark and buffer clear, and a write that takes effect before raising, were assessed by source inspection. The recorded run covers the two listed modules. Gateway readiness and Opening consumption do not establish page presentation.
+
+_Historical F2 handoff status. The P4.3 record above supersedes the phase status in this paragraph._
+
+**Remaining obligations.** D3 is `UNRESOLVED`. An ADOPTed Session unselected by P4.1 Close retains its original identity and evidence without a new closure path. Application Exit remains `PENDING / UNRESOLVED`. P4.3 is `NOT STARTED`. The temporary content baseline for the technical review was Tree `2b3117b305f62afa8e7b2b042324f8265b07d25a`. Reference provenance remains `PROVENANCE-UNRESOLVED`.
+
+## P4.2 F1 — independent technical acceptance
+
+**P4.2 F1: ACCEPTED.** Implementation, regression testing, and independent technical acceptance are complete within the approved F1 scope. The [accepted Gateway contract](ARCHITECTURE.md#p42-f1--gateway-stage-eligibility-and-removal-observation) covers Future and business-effect settlement, exact stage-entry qualification, same-Session Input/Removal synchronous handoff ordering, Save cutoff precedence, stale Session rejection, B.2 result attribution, and Claim-backed terminal observation. The final independent review was read-only and found no F1 blocker.
+
+**TEST OBSERVATION.** Historical execution from the accepted implementation cycle. The independent review and documentation archival performed no additional test execution.
+
+| Item | Result |
+|---|---|
+| Authorized modules | `tests/test_creation_custody.py`, `tests/test_anchor_management.py` |
+| Collected / passed | 172 / 172 |
+| Failed / skipped / xfailed / xpassed | 0 / 0 / 0 / 0 |
+| Exit code | 0 |
+| Duration | 12.05 seconds |
+| Environment | Python 3.14.7, pytest 9.1.1, PySide6 6.12.0, pytest-qt 4.5.0 |
+
+Coverage includes settlement and admission, the two original cutoff and stale-confirmation failures, both B.2 publication-gap cases, concurrent Claim termination, and UNKNOWN preservation on Executor or publication errors.
+
+| Accepted file identity | SHA-256 |
+|---|---|
+| `src/anchor_desktop/management.py` | `3FB3710086A45E9B0E337961940E1B8F6F476E142EF0A614AE33AB559F27D9C3` |
+| `tests/test_anchor_management.py` | `A1B4BB57D70124569CCC7424B19843A96CBB4290E51BCE1CF5A03EB3190E541F` |
+| `src/anchor_desktop/product_gateway.py` | `1D1E64B1093DBF895BC825B4682538342517951CCA79782B584B970B87E4A605` |
+| `tests/test_creation_custody.py` | `54E815EF3F6564ADC5A8BF2182356280E0629FE48A2E226D1D0F0B8830913059` |
+
+_Historical F1 handoff status, before the F2 acceptance recorded above._
+
+**UNRESOLVED OBLIGATION.** F2 remains open, P4.3 remains unstarted, and Application Exit remains `PENDING / UNRESOLVED`. Entered handoffs with uncertain acceptance, effects or Future publication may continue to report `running`. `PROVENANCE-UNRESOLVED` remains recorded for historical Capture and Checkpoint transitions. Matching Tree content establishes identity only.
+
 ## Task 02E — pre-application authorization and failure-state closure
 
 Relationship preflight now recognizes both the existing effect and actual
@@ -933,6 +1503,10 @@ Formal recipient-binding milestone verification: initial life/binding/state sele
 
 The social-room CLI now selects existing DPAPI on Windows and an explicitly provisioned user-local file HMAC root on Linux/macOS. It does not fall back after DPAPI or signature failure, and never creates a replacement key while verifying old history. The file adapter delegates to existing HmacPersistenceTrust; no Bundle, Event/signature identity, codec or Runtime recovery contract changes. POSIX uses descriptor-based no-follow traversal, owner-only 0700/0600 storage, bounded closed key decoding and non-overwriting publication. File keys are not encrypted or DPAPI-equivalent. Existing CLI subprocess tests isolate HOME to avoid production keys on POSIX.
 
+README Chinese architecture entry now uses the Chinese system overview. Core imports have no third-party runtime modules in the static import scan, and all three selected deterministic CLI commands ran on Windows Python 3.14 with -S (site-packages disabled), without a model or API key. The position example emitted arrival and the fine-detail evidence; the physical assembly committed True; the social example published a signed checkpoint and completed one Goal. These outputs do not prove complete information isolation.
+
+Package metadata remains 1.0.0: existing v1.0/v1.0-mvp tags and historical release documentation conflict with silently relabelling the same project as 0.1.0. Public PyPI JSON returned 404; GitHub Releases API returned 403, so absence of a prior public release is not established. No version/tag/release operation was performed. A separate versioning decision is required.
+
 Actual Linux/macOS execution and Python 3.10 runtime validation remain open (no installed WSL environment or Python 3.10 here). Five POSIX permission/symlink/hard-link cases are retained as explicit platform skips on Windows, not reported as passing. Five changed Python files compile in memory and parse with Python 3.10 grammar. No terminal image was added; the current computer-use tool rules prohibit terminal automation, and no synthetic screenshot is substituted. Existing historical test records above remain unchanged; new execution results are reported separately.
 
 New execution evidence for this worktree: the initial test-first collection failed because the new adapter did not yet exist (1 collection error, 0.16s). First adapter run: 9 passed, 5 platform skips and 1 test API-name failure (1.21s); the test was corrected to use existing SaveManager.load_verified, without weakening production validation. The early social group passed 43 tests with 5 POSIX skips (11.83s). Expanded adapter-only group: 18 passed, 5 skipped (1.25s); two more cold-restore failure cases were then added. Affected 12-file selection: 348 passed, 5 skipped (50.65s), exit 0. First full suite: 2047 passed, 14 skipped (143.77s), exit 0; this began before the two HOME-isolation test edits. Final full suite after those edits: 2047 passed, 14 skipped (136.91s), exit 0. Both full runs used py -3.14 -B -m pytest -q -rs -p no:cacheprovider --basetemp NEW_EXTERNAL_DIRECTORY --tb=short with PYTHONDONTWRITEBYTECODE=1. Nine skips are existing explicit local model/embedding/evaluation opt-ins; five require real POSIX permissions. Three final README commands also independently returned exit 0, after earlier -S runs. No actual macOS/Linux, Python 3.10 runtime, live-model or visible desktop acceptance is claimed.
@@ -947,6 +1521,7 @@ POSIX hard-link publication precedes directory fsync: a post-publication error c
 The new dedicated macos-latest/Python 3.14 job asserts the actual native platform, uses canonical runner temporary directories, isolates HOME and save roots, runs portable trust/reconstruction/fence/social tests (including actual file-HMAC cold restore), then the standard-library social CLI. It retains read-only permissions, no artifacts/caches/secrets, explicit failure exit codes and no platform simulation. Linux and Windows jobs remain configured. REMOTE PLATFORM ACCEPTANCE PENDING for all new workflow jobs until a separately authorized commit/push and actual GitHub Actions execution. YAML and Bash syntax checks are local configuration checks, not target-platform acceptance. No Git remote operation was performed.
 
 Local Windows/Python 3.14 audit executions: reproduced malformed DPAPI versions 4 failed, 4 deselected (0.19s, exit 1); after integer guards and initial regressions, trust pair 33 passed, 11 POSIX skips (3.08s, exit 0). After adding write/flush fault cases, trust/cold-restore/fence/social selection 147 passed, 13 POSIX skips (41.95s, exit 0). Final complete suite ran once: 2056 passed, 22 skipped (141.64s, exit 0). Thirteen skips require actual POSIX (five permissions/link cases and eight initialization failure boundaries); nine require explicit local model/embedding/evaluation opt-ins. Runs used Python 3.14 -B, PYTHONDONTWRITEBYTECODE=1, disabled pytest cache and fresh external basetemp directories. No GitHub-hosted job or actual macOS/Linux test ran. Modified Python compilation/3.10 grammar, three-job YAML/Bash syntax, local document links and Git whitespace checks passed; these are not Python 3.10 or macOS runtime validation.
+
 
 ## Recent bounded slice summary
 

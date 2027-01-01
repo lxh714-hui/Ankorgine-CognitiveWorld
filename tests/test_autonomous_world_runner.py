@@ -22,6 +22,7 @@ from cognitive_world.core.world_state import WorldStateSlot
 from cognitive_world.resolution.engine import ResolutionDecision
 from _trusted_event_support import FixedResolutionEngine
 from cognitive_world.decision import AgentDecision
+from cognitive_world.cognition.action_expectation_source import proposal_trace
 from cognitive_world.event import EventHistory, EventProcessor, SystemEventFactory
 from cognitive_world.observation import ObservationStore
 from cognitive_world.resolution.action_flow import ActionResolutionFlow
@@ -99,16 +100,18 @@ def _production_world(
                 owner, characters[owner].id, goal_ids=list(characters[owner].goal_ids)
             ))
 
-    history = EventHistory()
+    history = EventHistory(timeline_id='runner-fixture')
     clock = SimulationClock()
     scheduler = EventScheduler()
     agent_scheduler = AgentScheduler()
+    from cognitive_world.core.persistence import HmacPersistenceTrust
     processor = EventProcessor(
         event_history=history,
         world_state=world,
         simulation_clock=clock,
         agent_registry=registry,
         observation_store=observations,
+        persistence_trust=HmacPersistenceTrust(b'explicit-runner-fixture-selection-trust'),
     )
     context = RuntimeContext(
         clock,
@@ -357,11 +360,11 @@ def test_committed_failure_feedback_is_owner_scoped_and_changes_repeat_score():
 
     second = runner.run_round()
     proposal = runner.runtime.last_agent_turn_results[0].execution.proposal
-    first_trace = proposal.metadata["decision_trace"]
+    first_trace = proposal_trace(proposal)
     selected = next(item for item in first_trace if item["candidate_id"] ==
                     proposal.metadata["selected_candidate_id"])
     assert dict(selected["factors"])["recent_confirmed_failure"] < 0
-    other = runner.runtime.last_agent_turn_results[1].execution.proposal.metadata["decision_trace"]
+    other = proposal_trace(runner.runtime.last_agent_turn_results[1].execution.proposal)
     assert all(dict(item["factors"])["recent_confirmed_failure"] == 0 for item in other)
     assert len(runner.runtime.behavior_feedback.history) == 2
     assert runner.runtime.behavior_feedback.history[-1].penalty > runner.runtime.behavior_feedback.history[0].penalty
@@ -397,13 +400,13 @@ def test_locked_door_produces_committed_failure_and_transient_repeat_penalty():
 
     second = runner.run_round()
     proposal = runner.runtime.last_agent_turn_results[0].execution.proposal
-    selected = next(item for item in proposal.metadata["decision_trace"]
+    selected = next(item for item in proposal_trace(proposal)
                     if item["candidate_id"] == proposal.metadata["selected_candidate_id"])
     assert dict(selected["factors"])["recent_confirmed_failure"] < 0
     assert len(runner.runtime.behavior_feedback.history) == 2
     assert runner.runtime.behavior_feedback.history[-1].penalty > runner.runtime.behavior_feedback.history[0].penalty
     assert all(item.owner_id == "agent-a" for item in runner.runtime.behavior_feedback.history)
-    other = runner.runtime.last_agent_turn_results[1].execution.proposal.metadata["decision_trace"]
+    other = proposal_trace(runner.runtime.last_agent_turn_results[1].execution.proposal)
     assert all(dict(item["factors"])["recent_confirmed_failure"] == 0 for item in other)
     assert second.agent_actions[0].event_committed
     assert runner.runtime.behavior_feedback.history[0].event_id != runner.runtime.behavior_feedback.history[1].event_id
@@ -448,10 +451,10 @@ def test_behavior_feedback_changes_selection_for_identical_production_decision_c
         ).propose(context)
 
     plain_trace = {
-        item["candidate_id"]: item for item in without_feedback.metadata["decision_trace"]
+        item["candidate_id"]: item for item in proposal_trace(without_feedback)
     }
     informed_trace = {
-        item["candidate_id"]: item for item in with_feedback.metadata["decision_trace"]
+        item["candidate_id"]: item for item in proposal_trace(with_feedback)
     }
     assert set(plain_trace) == set(informed_trace)
     assert {

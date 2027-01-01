@@ -1263,6 +1263,213 @@ They do not create a new guarantee for durable Attempt history, cross-process re
 
 All existing unresolved authority, provenance, lifecycle, and evidence limitations remain explicitly unresolved.
 
+## P4.2 F1 — Gateway stage eligibility and Removal observation
+
+**ACCEPTED DESIGN CONTRACT.** This is the independently accepted F1 slice of the desktop Gateway lifecycle work. The [repository status entry](REPOSITORY_STATUS.md#p42-f1--independent-technical-acceptance) records the implementation identities and historical regression evidence.
+
+- **Execution and effect evidence.** Execution occupancy, submission handoff, Future publication, Future completion, and business-effect confirmation are distinct. `Future.done()` establishes the terminal state of that exact Future, including cancellation. Business-effect qualification requires its own evidence. Save settlement preserves `SaveCommittedError` as committed evidence with maintenance pending. Removal preserves `completed_cleanup_pending / maintenance_pending` separately from ordinary completion and rejection. Uncertain acceptance and partially observed effects remain unresolved.
+- **Stage entry.** Save and Removal recheck eligibility at actual stage entry. The existing Gateway lock linearizes qualification with entry. Sample Future state outside the lock, then revalidate the exact Future, slot, Claim and handoff evidence inside it. Reject stale samples. External effects and Future waiting and completion occur outside the Gateway lock. For new saves, Close cutoff takes precedence over ordinary eligibility errors. An already-entered Save retains its exact Claim, Future and settlement responsibility.
+- **Same-Session Input and Removal.** If Input enters its synchronous Coordinator handoff first, conflicting Removal consumption and submission are denied until that handoff and handle-publication determination settle. The protection ends at synchronous settlement regardless of whether the Input Future has completed. If Removal gains occupancy first, Input submission is rejected at actual entry and any prior Warmup evidence is preserved. Removal checks exact Session identity, including at submit entry after consuming the selected plan. An old confirmation cannot affect a replacement Session.
+- **B.2 result attribution.** Consuming the token and publishing its pending observation are atomic under the Gateway lock. Both normal and local-rejection Future publication verify the current token, exact Claim, unpublished observation, and exact submit-stage Future. The current observation and settlement slot are updated together. `removal_status()` reads only the exact observation, with Future sampling outside the lock and identity revalidation inside it. Earlier `_removal` Futures retain their settlement evidence. Expired tokens report `failed / operation_expired`.
+- **Ownership.** The accepted slice uses the existing Gateway lock and Claim ownership, conflict domains, and single Close path. Synchronous handoff settlement bounds the relevant Claim lifetime.
+
+**VERIFIED IMPLEMENTATION FACT.** With no published observation Future, `removal_status()` reads the exact current token and its bound `removal_submit` Claim under the same lock used for Claim finalization. It derives a terminal failure only when the Claim is `FAILED`, has left the active collection, and retains the original exception and captured traceback. Submit state and outcome must both be `NOT_ENTERED`, with `invoked` false, no handoff target, no stage result, and no publication or Worker failure evidence. Incomplete or contradictory evidence preserves the existing unresolved `running` observation. Absence of a Future alone establishes neither non-entry nor absence of external effects.
+
+| Proven pre-submission evidence | Public status |
+|---|---|
+| Close cutoff | `failed / host_closed` |
+| Invalidated exact selection | `failed / selection_or_dependencies_changed` |
+| Other proven rejection | `failed / removal_rejected` |
+
+Implementation references include `_enter_stage_locked()`, `_settlement_check()`, `begin_save()`, and `submit_input()` in [product_gateway.py](../src/anchor_desktop/product_gateway.py), and `begin_removal()`, `_publish_removal_result()`, and `removal_status()` in [management.py](../src/anchor_desktop/management.py).
+
+_Historical F1 handoff assessment, before F2 implementation. The F2 acceptance record below supersedes the readiness status in this paragraph._
+
+**UNRESOLVED OBLIGATION.** Exact adoption, custody and foreground publication evidence are still required for F2 readiness. The existing `entry_status()` early return based on `_active` alone is insufficient evidence for that contract. Opening consumption remains one-shot. Gateway publication establishes neither successful page construction or mounting nor actual user presentation. Historical Operations preserve exact evidence. Comprehensive automatic discovery and disposition of late results remain unresolved. Presentation receipts, automatic replay and duplicate delivery lack approval. Application Exit remains `PENDING / UNRESOLVED`. Worker termination, delivery, callback settlement, responsibility release and final exit readiness require independent evidence. P4.3 remains unstarted. Reference provenance remains `PROVENANCE-UNRESOLVED`.
+
+## P4.2 F2 — Gateway disposition, readiness and Opening
+
+**ACCEPT WITH EXPLICIT LIMITATIONS.** The accepted scope is the Gateway entry boundary. The [independent acceptance record](REPOSITORY_STATUS.md#p42-f2--independent-technical-acceptance) identifies the implementation and historical regression. [F1 remains accepted](#p42-f1--gateway-stage-eligibility-and-removal-observation).
+
+- The original creation Operation retains the exact Future, CreationAttempt and Session, the ADOPT or REJECT decision, the original caller, invocation evidence, and the outcome. Claim release preserves that history. A late result remains attributable to its original Operation. Historical evidence permits observation only. It grants no takeover, replay, or new execution authority.
+- The Gateway lock orders the Close cutoff against one-shot disposition authorization. If Close seals admission first, no new ADOPT or REJECT may enter. If disposition enters first, only its original authorized caller may execute the domain call once, outside the lock, and record its result even after cutoff. Foreground, Handles and Opening publication cannot begin after cutoff. An uncertain invocation or effect remains UNKNOWN, with the original exception and first captured traceback retained where available.
+- ADOPT confirmation, Session custody, foreground binding, Handles, Opening preparation, Opening publication and Gateway readiness are separate facts. Each `entry_status()` path uses the same readiness predicate: open Gateway, exact identities, confirmed ADOPT, complete required publication, and no unresolved failure that invalidates readiness. Incomplete publication retains confirmed ADOPT and partial effects without rollback or repeat adoption.
+- Opening is consumed at most once. Consumed or uncertain delivery is ineligible for redelivery. Gateway readiness establishes a navigable entry. Opening consumption records the Gateway-side action. Page construction, mounting and actual user presentation each require their own evidence. F2 establishes no presentation receipt.
+- **D3 remains UNRESOLVED.** An ADOPTed Session that is absent from the foreground and unselected by the existing Close path remains an outstanding lifecycle obligation. F2 preserves its identity and evidence. Historical Operations may be observed, but cannot select a Close target or authorize automatic `Session.close()`. The P4.1 Close path and F1 settlement, eligibility and removal-observation boundaries remain in place.
+
+_Historical F2 handoff assessment. The P4.3 acceptance below records the subsequent evidence work._
+
+Application Exit remains `PENDING / UNRESOLVED`. Worker termination, callback settlement, result delivery and responsibility release require independent evidence. P4.3 is `NOT STARTED`. Reference provenance remains `PROVENANCE-UNRESOLVED`.
+
+## P4.3 — Component-owned lifecycle evidence
+
+P4.3 received final independent acceptance for lifecycle observation. The [acceptance record](REPOSITORY_STATUS.md#p43--final-independent-technical-acceptance) records the implementation identities, Coordinator remediation, and regression results.
+
+- Gateway evidence binds the exact Claim, Operation, Attempt, Future, disposition, and Session. It records the executor shutdown request separately from termination. An unpublished ADOPT-confirmed Session omitted from the existing Close selection remains an explicit D3 obligation under its original Operation. Observation does not invoke Session Close.
+- The Coordinator records callable entry and exit, Future settlement, callback activity, timer cancellation and observation, and retry handoff separately. Failed retry submission retains the original task attribution and failure evidence.
+- The Coordinator `RLock` can remain owned during synchronous Future callback reentry from `_finish()` or `_cancel()`. The wrapper tracks recursive depth per lock instance and thread. It checks positive depth before release and changes the depth only after the underlying release succeeds. Unmatched or failed release preserves the original depth. Reentrant observation preserves exact task and Future identities and recorded facts, marks live Future and Timer evidence unknown, and skips those samplers. Ordinary observation samples outside the owner lock. Existing Future completion and callback ordering are preserved.
+- Warmup detach history retains the exact Job. Same-key retry cannot replace the historical identity. Future completion, worker-body exit, and Thread termination are separate facts. Provider termination and responsibility release remain unproved. Observation neither cancels nor joins workers.
+- Application aggregates immutable component snapshots with stable failure identifiers. Originating components retain original exceptions and captured tracebacks. Window Close and Qt Quit share the existing one-shot request. Later requests only observe. The assessment reports `BLOCKED` or `UNKNOWN`, and the Application Exit veto is unconditional.
+
+Shutdown request, Future settlement, worker or Executor termination, Provider termination, destination receipt, actual page presentation, responsibility release, and Application Exit eligibility each require their own evidence. P4.3 grants no cancellation, join, shutdown, Session Close, or responsibility-release authority. D3 is `UNRESOLVED`, and Application Exit is `PENDING / UNRESOLVED`.
+
+## P4.4-A — D3-AUTH-01 Claim lifetime
+
+P4.4-A is **ACCEPT WITH EXPLICIT LIMITATIONS**. The approved path closes the Claim lifetime and exact Session disposition authority gap for the original live caller. Independent execution evidence and accepted file identities are recorded in [Repository Status](REPOSITORY_STATUS.md#p44-a--final-independent-re-acceptance).
+
+| Boundary | Accepted contract |
+|---|---|
+| A1 · Conditional authorization | At the first Gateway Close cutoff, the Gateway lock seals admission and freezes the normal Close target. The exact eligible pre-cutoff ADOPT Claim may receive one conditional grant before its ADOPT result is confirmed. Later confirmation can qualify consumption of that grant. Authorization creation ends at the cutoff. REJECT is ineligible. |
+| A2 · Original caller ownership | The original `entry_status()` invocation owns the Claim before installation through return or unwind. Preparation precedes the first shared-state write. Consumption requires the original live Claim, exact invocation token, and matching Operation, Attempt, Future, and Session identities. Thread ownership supplements token identity. |
+| A3 · Publication terminality and qualification | Record entry evidence before each corresponding effect. Failed entry recording prevents that effect. The original caller records terminality after the publication path returns or unwinds. Terminality establishes that publication has ended. Entered and uncertain effects retain their own evidence. D3 requires a confirmed normal ADOPT return and positive foreground non-entry. An uncertain foreground outcome blocks qualification. |
+| A4 · Physical Close | The conditional grant authorizes the original caller to invoke Close once for the exact Session outside the Gateway lock. The existing P4.1 per-Session Claim governs physical Close. Existing, in-progress, failed, and uncertain Close states preserve their own evidence. |
+| A5 · Failure evidence and finalization | Finalize under the Gateway lock after checking the exact Operation, disposition, Claim, and token. Invalidate the token before retiring the live Claim. Preserve the original exception and first captured traceback, separately from recording failures. Cleanup-recording failure leaves authority expired. If publication and D3 Close both fail, propagate the primary publication exception and retain the D3 failure separately. Consumed grants preserve their evidence. |
+| A6 · Abandonment | Before cutoff an abandoned invocation loses its live Claim and grant eligibility. After cutoff its unused grant expires. The original Operation, Attempt, Future, and Session remain discoverable. Missing terminal evidence remains unresolved. |
+
+Successor authority for abandoned invocations, automatic recovery, and general takeover of historical Sessions remain outside the approved path. Other unpublished Session liabilities may remain unresolved. Local Session Close and formal CreationAttempt responsibility release require separate evidence. Future completion, worker termination, and Provider termination each require independent evidence. Executor termination, Provider termination, formal responsibility release, destination receipt, and presentation receipt remain unresolved. Application Exit remains `PENDING / UNRESOLVED` with its `UNCONDITIONAL` veto. Reference provenance remains `PROVENANCE-UNRESOLVED`.
+
+## P4.6-B — Accepted local relay seal and closure evidence
+
+The Project Owner ratified P4.6-B as **ACCEPTED** for the local mechanism. P4.6-A remains **ACCEPT WITH EXPLICIT LIMITATIONS**. [Independent re-acceptance and verified file identities](REPOSITORY_STATUS.md#p46-b--final-independent-re-acceptance)
+
+- **B1 — Trusted issuer and exact custody.** Trusted construction enrolls the original Gateway's request channel for the exact Coordinator under the originating Attempt. The original eligible Gateway Owner authorizes a single live request after verifying fully published custody of the exact Session, Attempt, and Coordinator. Standalone and unpublished Coordinators cannot obtain authority from caller-supplied requests. The Coordinator consumes the request under its lock after checking its origin and invocation. Ordinary business admission must already be sealed. The local seal is irreversible.
+- **B2 — Relay admission and continuation.** Ordinary Coordinator Close still permits `completion(handle)`. The final seal and fresh admission are ordered under the Coordinator lock. A fresh valid-handle call after the final seal synchronously raises `RelayAdmissionClosed` before allocating a Future or registering a callback. Existing invalid-handle behavior and issued views are preserved. An admitted registration can finish once, and an incumbent retry can finish only its original authorized relay. Read-only task status remains available.
+- **B3 — Closure evidence.** Track business admission, producer exclusion, external relay admission, child settlement, evidence validity and formal responsibility release separately. Revalidate exact identities and generations at each owning component. A stable parent generation alone supplies no proof of child evidence validity. Preserve recorded facts during synchronous callback reentry and defer live Future and Timer sampling while the Coordinator lock is held. Required Close stages that remain `NOT_ENTERED` are unresolved even when the incumbent handoff later settles. An explicit non-applicability finding requires positive evidence. Observation preserves `UNKNOWN` and does not execute missing stages or replay Close.
+
+No production seal trigger exists. Production Relay remains `OPEN`. The mechanism grants no new cancellation, cleanup, disposition, delivery, or release authority. Executor and Provider termination, destination and presentation receipts, and formal responsibility release remain separate obligations. OD-1 through OD-7 and all prior acceptances remain in force. OD-6 remains `DIRECTION APPROVED ONLY` and D3 remains `PARTIALLY CLOSED`. Application Exit remains `PENDING / UNRESOLVED` under its `UNCONDITIONAL` veto. `PROVENANCE-UNRESOLVED` is preserved.
+
+## P4.7 — Accepted Warmup historical Job responsibility coverage
+
+P4.7 is **ACCEPT WITH EXPLICIT LIMITATIONS**. Warmup owns the process-local admission history, which reserves each new admission before shared-slot publication or Thread start and retains the exact Job across same-key replacement. The shared-key slot still selects current work. Reuse, polling, and View detachment create no admissions and grant no disposition authority.
+
+Preserve the original startup exception and first traceback separately from later recording errors. Settlement-record publication and actual Future settlement entry are independent. A failed pre-write or partial-write publication retains the exact secondary failure through an independent owner-held record and leaves the Future call `NOT_ENTERED` without replay. After ambiguous Thread start, absent worker markers leave worker entry and body exit `UNKNOWN` until confirmed. Future settlement, callback settlement, body exit, Thread and Provider termination, and formal responsibility release remain separate facts.
+
+View-local evidence retains its original scope. Application observes the separate Warmup history, deduplicates exact Job identities, and preserves missing, stale, or conflicting evidence. Reentrant observation skips live sampling while the owner lock is held. History remains process-lifetime and storage grows linearly with admissions. Retirement requires an independent disposition contract. Application Exit remains `PENDING / UNRESOLVED` under its unconditional veto. [Independent acceptance](REPOSITORY_STATUS.md#p47--final-independent-acceptance)
+
+## P4.8 — Accepted Scheduler occurrence attribution
+
+P4.8 is **ACCEPT WITH EXPLICIT LIMITATIONS**. Each admission retains a distinct occurrence ID and the exact Scheduled Object reference. Extraction keeps the original Admission records when attribution is ambiguous. Observed ambiguity stays with the affected duplicate group, including through reinsertion. Unrelated duplicate groups with independently established continuity retain their original IDs. [Independent acceptance](REPOSITORY_STATUS.md#p48--final-independent-re-acceptance)
+
+A caller-supplied Python list exposes its contents at observation time. Edits made and undone between observations can produce the same snapshot. Observed edits support limited attribution. When continuity cannot be established, including duplicate entries supported only by a snapshot match, the batch records `admission_attribution=UNKNOWN`. The original Admission and exact reference remain available as candidate evidence. A candidate association does not establish which historical occurrence occupied the position.
+
+EventScheduler and AgentScheduler replace their internal queue on direct extraction, empty extraction, and partial extraction. Later edits to the original list stay outside the detached queue. Subsequent Scheduler admissions remain traceable. Evidence retention is Scheduler-local. Historical discovery after the Scheduler lifetime remains unresolved. This acceptance grants no lifecycle termination, formal responsibility release, or successor authority.
+
+## P4.9 — Accepted local Scheduler history custody
+
+P4.9 is **ACCEPT WITH EXPLICIT LIMITATIONS**. The P4.8 section records the earlier Scheduler-local boundary. P4.9 extends discovery through three specified in-process custody points. The original EventScheduler or AgentScheduler remains the evidence producer. [Independent re-acceptance](REPOSITORY_STATUS.md#p49--final-independent-re-acceptance)
+
+| Local custodian | Accepted evidence boundary |
+|---|---|
+| ActiveRuntimeSlot | Capture the old Runtime's Scheduler evidence before and after freeze. Keep the receipts under the retiring publication generation whether the pointer swap returns or fails after retirement. If Slot custody publication fails, retain available evidence with custody `UNKNOWN` for that generation. Evidence collection or custody failure does not block otherwise eligible recovery publication. |
+| Bound Session / CreationAttempt | Capture around the original Session Close and retain evidence under the exact Session, its bound Runtime, and the originating Attempt. Keep the earlier capture when a later one fails. Evidence collection preserves the existing Close result, exception, and ordering. |
+| Independent Scheduler | The original Scheduler issues a read-only receipt that retains its evidence source and captured batch identities. A holder can observe covered history after the Scheduler object is gone. Late results are attributed to the exact original batch with the original invocation and admission identities. |
+
+A source, capture, or batch mismatch reports `CONFLICT` and preserves the prior independently verified evidence. A contended read returns `STALE` with the time of the last verified observation and any late results already recorded there. Missing captures or unproven coverage remain `UNKNOWN`. Neither the availability of a receipt nor the end of the Scheduler or Session lifecycle establishes complete history, settled work, or formal release.
+
+Custody is process-local and limited to the three existing roots. There is no durable or global history, cross-custodian merge, or added cancellation, cleanup, recovery, takeover, or release authority. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto.
+
+## P4.10 — Accepted Worker thread termination evidence
+
+P4.10 is **ACCEPT WITH EXPLICIT LIMITATIONS**. Each Gateway and Coordinator binds its own history to the original Executor. The public ThreadPoolExecutor `initializer` records the exact Thread object at Worker startup, before the first task body. Thread names and numeric thread identifiers alone cannot establish that association. [Independent acceptance](REPOSITORY_STATUS.md#p410--final-independent-acceptance)
+
+| Owner | Evidence boundary |
+|---|---|
+| Gateway | Creation, restoration, save listing, save, and removal work use the original Gateway pool. A finished Future can coexist with a live Worker while a callback is still running. |
+| Coordinator | Initial input and presentation retry use the original Coordinator pool. Task completion, Timer activity, and relay callbacks retain separate evidence. Ordinary Close still permits `completion(handle)`. |
+
+For a confirmed registration, copy the binding, membership, Thread references, and generation under the owner lock. Sample `is_alive()` outside that lock and revalidate under the lock. A verified `True` reports `ALIVE`. Only a verified `False` after confirmed startup establishes `TERMINATED` for that exact Thread. Retain the confirmed termination fact.
+
+A failed registration preserves available identity and the original exception and first traceback separately from a secondary recording failure. A partial write does not confirm registration. Unconfirmed startup, missing identity, a binding mismatch at observation entry, or failed sampling leaves the unverified state `UNKNOWN`. Reentrant observation skips live sampling and preserves recorded facts. A binding, membership, identity, or generation change during sampling yields `STALE` and discards the unverified sample.
+
+Worker coverage completeness and Executor termination remain `UNKNOWN`, even when every registered Worker has terminated. Observation adds no shutdown or join. Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto.
+
+## P4.11 — Limits of Executor evidence
+
+The read-only review was accepted with explicit limitations for the current public Python ThreadPoolExecutor interfaces. [Owner decisions](REPOSITORY_STATUS.md#p411--owner-decisions-on-worker-coverage-and-executor-termination)
+
+- **Gateway.** Creation, restoration, save listing, saving and removal share the original pool. A collision or failure in an earlier Close stage can prevent shutdown from entering. The Gateway can inspect a registered thread independently of the shutdown outcome.
+- **Coordinator.** Initial input and presentation retry share the original pool. Close seals business admission, cancels tasks individually and then requests shutdown. A cancellation failure can prevent shutdown from entering. Ordinary Close still permits `completion(handle)`, so Relay callback obligations and Executor termination require separate accounting.
+
+**Worker Coverage = UNKNOWN.** The `initializer` records individual Workers. The public interface supplies no complete startup ledger or confirmation that no further Worker can start. `Thread.is_alive()` reports only the state of the exact observed thread.
+
+**Executor Termination = UNKNOWN.** `ThreadPoolExecutor.shutdown(wait=False)` returns without waiting for running tasks to finish. Even if every registered thread has stopped, the observations lack independent confirmation of facility resource release. These limits apply to the current interfaces and evidence.
+
+## P4.12 — Local Provider request and connection evidence
+
+P4.12 is **ACCEPT WITH EXPLICIT LIMITATIONS**. The accepted scope covers local calls in two paths under OD-2. [Independent re-acceptance](REPOSITORY_STATUS.md#p412--final-independent-re-acceptance)
+
+- **Warmup.** The original Job admission retains the initiating View, exact Job, Provider client and local HTTP attempt. Shared Job reuse adds no request. A replacement has its own admission. Results arriving after detach or replacement stay with the original Job.
+- **Player input.** PlayerActionService retains each invocation under the original request. The Coordinator task shares that history with its handle, Session and Runtime generation. A clarification that leads to a second interpretation has two distinct call sequences. Cached results and presentation retries add no interpretation call. Late results stay with the original task and preserve its cancellation or expiry outcome.
+
+The two paths explicitly opt into local HTTP evidence. Each attempt records address validation, connection construction, request, response acquisition, status check, bounded read and separate close outcomes. Close an acquired response first, then the connection, even if response close raises. Other callers retain the default transport behavior. An opaque Provider leaves transport coverage `UNKNOWN`.
+
+Keep each failed effect's exception and first traceback, including two close failures that raise the same instance. Deduplicate only propagation through the outer Provider call. Preserve the original request failure, or the first close failure after a successful read. Record evidence publication failures separately. The snapshots expose identities and stage facts without payloads.
+
+The five findings remain independent. Service ownership is `UNKNOWN`. Server execution is `UNKNOWN`. Provider termination is `UNKNOWN`. Worker Coverage is `UNKNOWN`. Executor Termination is `UNKNOWN`. Local evidence grants no service termination authority.
+
+## P4.13 — Opening and player output delivery receipts
+
+Under OD-3, each Opening or player output item reaches `DELIVERED_TO_PAGE` only with a verified source binding and four facts about the same target page. The page received the item, its component in the page history contains the complete expected text, the page is mounted in the stack and the stack has selected it. Opening consumption is single-use. Cursor advancement, component creation and selection alone cannot prove delivery. Actual presentation and user acknowledgement each remain `UNKNOWN`.
+
+Startup consumption of facts and observations records `SKIPPED_STARTUP`. A zero-message observation retains the original request and cursor position without creating a displayed item. Preserve confirmed content readiness across a subsequent recording failure. Keep partial writes, removal, destruction and late writes attributable to the original page and item. A late write cannot complete delivery on a replacement page.
+
+The original task and exact stored output supply independent Runtime session and generation evidence. If initial receipt recording fails before or after a partial write, a matching send uses the original storage generation when verifiable and otherwise leaves it unset. It stores no second copy. A known mismatch with the current binding yields `CONFLICT` even without a receipt. Acceptance evidence remains `UNKNOWN` after failed recording. [Independent re-acceptance](REPOSITORY_STATUS.md#p413--final-independent-re-acceptance)
+
+## P4.14 — Original player Task evidence
+
+Gateway reconciles the original input handoff with the Coordinator's exact Task, request, handle, service, permit and Runtime generation. Coordinator admission, service-side Event processing and output publication remain separate facts. An Event alone cannot identify a request's output.
+
+P414-F01 limits the request number to candidate selection. For observation, narrative fallback, clarification and action feedback, the service retains the issuance snapshot returned by the actual publication call. Gateway matches its identity and the corresponding returned stage against the exact stored output. Only that output's original acceptance receipt or verified recording failure can support attribution of a consumption record. Independent sends stay visible in delivery history. A later `MATCHED` send creates no second acceptance.
+
+[Independent results and limits](REPOSITORY_STATUS.md#p414--final-independent-re-acceptance)
+
+## P4.15 — Cross-component responsibility diagnostics
+
+`MainWindow._responsibility_diagnostics()` produces an immutable, read-only snapshot of responsibility reachable from existing roots. Gateway supplies the original operations, Attempts and Session custody associations. The diagnostic follows those links to retained resources, Coordinator tasks and relays, and existing Scheduler history. It also accounts for Warmup admissions, registered Workers, local Provider calls, original input publications and page receipts. Each component retains authority over its own evidence.
+
+Rows distinguish discovery coverage, producer exclusion, child settlement and evidence validity. The observer checks relevant local versions and identities separately, including child snapshots and replaced history records even when the parent generation is stable. No cross-component atomic snapshot or global responsibility inventory is implied.
+
+[Independent results and limits](REPOSITORY_STATUS.md#p415--final-independent-re-acceptance)
+
+## P4.16 — Local responsibility root coverage
+
+The Application follows the Gateway's existing Attempt collection, Operation results and disposition evidence. It keeps Session custody separate. To read a retained ActiveRuntimeSlot, it verifies the original CreationAttempt's Gateway owner, exact Slot resource and publication event, including the original Stage, Publisher and Stage Runtime. At generation zero the Slot must still point to that Runtime.
+
+For publication generation G, the observer indexes retirement records and custody gaps over `[0, G)`. Missing intervals stay visible. A failed swap can leave a retirement at G with the old pointer still in place. The observer preserves that record separately and keeps both sources when an append wrote before failing. It never substitutes the current Runtime for a missing intermediate Runtime.
+
+The observer distinguishes Event and Agent Scheduler receipts before and after freezing. It samples a shared receipt once per pass while preserving each path. Late evidence stays with the original Batch, Invocation and Admission. Later batches remain outside the captured set.
+
+[Independent results and limits](REPOSITORY_STATUS.md#p416--final-independent-acceptance)
+
+## P4.17 — CreationAttempt applicability diagnostics
+
+The original Gateway Owner reviews each retained CreationAttempt against its Operation, submission stage, handoff targets and exact Future. The read-only review separates evidence validity from P01 and GC-2A applicability. A consistent local observation can still have unresolved obligations.
+
+For P01, a confirmed cancelled Future matching the original returned Future, with the required submission evidence and no recorded callable entry, can support at most a candidate finding. Cancellation origin, environment-specific non-execution evidence under P01.6, residual queue custody and observer coverage remain separate questions.
+
+GC-2A concerns pre-submission disposition during normal Gateway Close. Callable entry or a returned or associated Future rules out this route on consistent evidence. Non-entry alone cannot establish GC-1 Pending identity, normal Close or permanent exclusion of submission. The review cannot positively establish GC-2A.
+
+Both routes retain gaps in Warmup accounting and the obligation inventory. The formal conclusion remains `NOT_ESTABLISHED`. The diagnostic leaves `creation_exit_ready()` unchanged.
+
+[Independent results and limits](REPOSITORY_STATUS.md#p417--final-independent-acceptance)
+
+## P4.18 — OD-5 stranded obligations
+
+The Application reads evidence reachable through existing component roots. The original logical Owner continues to bear unreleased obligations. A custodian may retain evidence after the original actor loses eligibility. Custody grants no execution authority.
+
+| Scenario | Evidence boundary |
+| --- | --- |
+| S1 Abandoned invocation | Bind the original Operation, Claim, Attempt, Future and Session. Preserve prior effects and failures after invocation expiry. |
+| S2 Gateway Close collision | Track the original cutoff, incumbent and required stages separately. Reconcile physical closure against the exact target Session. |
+| S3 Unsettled publication | Separate publication entry and outcome from conditional, expired or consumed D3 authority and physical Close. |
+| S4 Uncertain retry handoff | Match late work and callbacks to the original Task and retry completion. An uncertain submission can still execute. |
+| S5 Lost Task delivery path | Check the original Runtime generation, actual output publication, consumption and destination. Other admitted relays may remain viable. |
+| S6 Opening consumed before delivery failed | Preserve single consumption and item receipts on the original page. Destruction cannot erase a confirmed delivery. Hiding a page does not establish permanent exclusion. |
+
+**Path-level `BLOCKED`** requires valid evidence of an exact expired execution path and a confirmed outstanding item. **Obligation-level `BLOCKED`** additionally requires a known original Owner and proof that all lawful continuation paths for that obligation are excluded. The implemented exclusive case covers only the one-shot shutdown call of that Gateway Close. Executor termination remains independent.
+
+[Independent re-acceptance and limits](REPOSITORY_STATUS.md#p418--final-independent-re-acceptance)
+
 ## C-Extensible V1 — internal failure aggregation
 
 `runtime.failure_aggregate` provides frozen `FailureEntry` associations (caller
@@ -1283,7 +1490,6 @@ of D5 lifecycle evidence retention/release. It does not implement native PEP 654
 type identity, except-star, subgroup/split/derive, pickle or tree formatting.
 Python 3.10+ uses the same project types without dependencies or global hooks.
 Diagnostics expose a minimal count summary, never automatic player disclosure.
-
 
 Phase 5 Foundation v0 freezes only existing typed-property reads, existing authorized visual fidelity selection, and validated/deferred A/B/C structure request data; see [the domain contract](DATA_CONTRACTS.md#phase-5-foundation--read-only-property-projection-and-deferred-structure-demand). MIU/MAU, Resolution and formal Event submission remain authoritative. Simulation, Perception and Cognition precision are independent; visual and auditory fidelity do not define physical simulation precision. Minimal expansion A remains the default; cluster B requires explicit host authorization and is not implemented here. Temporary results are not facts; neither structure demand nor fidelity grants observation, movement or action permission. Full simulation/cognitive LOD, auditory attenuation, caches, narrative/LLM attribute generation, host acceptance, persistent independent attribute provenance and Timeline-aware expansion remain deferred. The auditory protocol is only an extension point, not an implemented axis.
 
@@ -1312,6 +1518,10 @@ Its [trusted entry source](DATA_CONTRACTS.md#trusted-action-expectation-source-b
 is signed before the final Attempt, whose existing fingerprint covers the
 source ID/digest. Source-bound cognition uses v5; unbound historical B3 remains
 ambiguous. No Runtime capability is serialized and no second Store is created.
+
+Canonical Runtime selections additionally use [DecisionDiagnostics/v1 and B3 Selection Context/v1](DATA_CONTRACTS.md#decisiondiagnosticsv1-and-b3-selection-contextv1): complete explanations and selection inputs live in the signed versioned B3 source, outside ordinary execution metadata. Existing execution limits, legacy fingerprints, Runtime permits and checkpoint/Timeline qualification remain independent; explanatory access does not authorize an action.
+
+NPC action submission, autonomous Inspect, NPC communication and dialogue replies share current B3 selection verification against the consumer's canonical issuer. Legacy trace reading and direct offline Decision evaluation do not provide current execution eligibility; missing authority fails closed. Inspect and response selection reuse the existing selection scope, and their independent domain and Presentation checks remain required. OC-04 Stepwise entry has no standalone-host exemption: it executes only an unchanged, currently B3-bound single action through the existing Pipeline/Resolution/Processor. Independent host-plan authority and derived/conditional/multi-step authorization are not installed; these execution paths are suspended rather than trusted implicitly. Historical progress and source records remain readable and do not create current permits.
 
 
 The [Meta-Contracts authority](META_CONTRACTS.md) defines approved shared admission, physical, causal and governance boundaries. Its G1, G2 state-dependency, independent contract-admission and G-3 rules define governance-owned required sources and closure, maintainer-signed admission with trusted-host key updates, and current-state governed compensation. Its status matrix separates normative requirements from verified mechanisms and outstanding acceptance; it does not replace detailed contracts or establish runtime conformance.
@@ -1690,6 +1900,15 @@ Cognitive Level of Detail allocates reasoning resources dynamically according to
 All precision levels operate on the same authoritative cognition Stores and canonical state. Lower precision may reduce update frequency or reasoning granularity, but must not discard an already-confirmed important Event or its resulting experience. Returning to higher precision may reconstruct analysis from recorded facts and existing cognition, but must not invent objective Events or character experiences that did not occur. LOD controls computation only; it grants no authority to alter WorldState or confirm Events.
 
 Cognitive LOD does not add or redefine cognition layers: L1 Perception, L2 Working Memory, L3 Long-term Memory, L4 Beliefs & Self-Model, and L5 Metacognition remain the same. Emotion and Motivation remain cross-layer modulators. Cognitive LOD and Causal LOD are separate design concerns and must not be conflated. Every item in this section is approved future design, not implemented behavior.
+
+<a id="relevance-and-runtime-budget-boundaries"></a>
+#### Relevance and Runtime budget boundaries
+
+The [L3 relevance/source/consumer contract](META_CONTRACTS.md#relevance-and-resource-authority), [Simulation workload boundary](architecture/WORLD_SIMULATION.md#significance-and-simulation-workload) and [owner-cognition boundary](architecture/COGNITION.md#relevance-and-owner-cognition) govern future resource consumers. Runtime's current due-work limits and bounded per-turn candidate/retrieval/review/provider work are local controls, not an implemented unified allocator or complete dynamic three-axis LOD service. Resource demand does not approve allocation; allocation grants neither information access nor source/action permission. Analysis, demand assessment, allocation, cognition processing, autonomous decision and formal execution retain separate boundaries.
+
+No new Runtime owner, queue, Store or lifecycle responsibility is assigned here. Before enabling a consumer, its domain contract must establish the actual allocation owner and exact work/identity binding, permitted inputs, hard limits, invalidation and applicable creation/cleanup responsibility. Future completion, Runtime.stop or a budget decision is not responsibility terminalization. Existing Session/Fence/generation, Processor/History, P0-A and B+C boundaries remain unchanged. The [P5 transitive prohibition](META_CONTRACTS.md#mnu-v1-transitive-restrictions) also covers indirect triggering, selection and reevaluation that change prohibited budgets, scheduling, exploration or wake-up frequency; intermediary calls confer no additional permission.
+
+Fairness, minimum service, anti-starvation, escalation/de-escalation and side-channel mitigation remain domain gates, not guarantees supplied by current scheduling. Budget exhaustion cannot silently discard required canonical consequences or fabricate knowledge. Reused or restored analysis must revalidate its applicable dependencies and qualifications under the [V1 checkpoint policy](META_CONTRACTS.md#commit-knowledge-and-recovery-semantics); it cannot restore old execution authority or introduce per-operation durability. The Runtime section does not freeze cache representation, evidence-independence machinery, thresholds or algorithms.
 
 #### Cognition Update Validation Layer
 
@@ -2498,6 +2717,17 @@ The current SaveManager/RuntimeSnapshot contracts provide no general persistence
 
 ### Runtime write fencing (narrow in-process foundation)
 
+S1 separates descriptive `PlayerSessionBinding` from one-shot, target-Runtime
+construction admission. The trusted Desktop new-world/cold-restore composition
+validates the player role and creates fresh identity/admission; Runtime alone
+consumes it and owns Session validity/Suspended state. A supplied binding cannot
+automatically activate a Runtime. Initialization failure burns admission; copying
+Context/binding or replacing a Fence does not transfer qualification. Restore
+publication still uses the existing staged Fence and Coordinator protocol; failed
+restore preserves the original Runtime authority. Detailed admission and failure
+rules are in DATA_CONTRACTS.md. This is S1 foundation, not completed S2/S3/S4
+consumer or close/leave integration, and introduces no global Session authority.
+
 `SimulationRuntime` owns one `RuntimeWriteFence` for its process-local session.
 Each step captures a session/generation permit distinct from simulation tick
 and any future timeline identity. Provider work inherits that permit through
@@ -3171,6 +3401,24 @@ unimplemented.
 
 ## Phase 12.4 Cognition-driven Open-ended Agent Decision
 
+### Candidate-based NPC decision responsibilities (approved architecture)
+
+The following responsibilities extend the Phase 12.4 baseline without replacing its implementation. Model assistance remains optional; the deterministic generator and evaluator remain the current baseline. When used, the LLM proposes multiple meaningfully distinct behavioral alternatives, while owner cognition validates, evaluates and selects; World Resolution alone determines actual outcomes. Semantic diversity means different intentions, methods, strategies, risk choices, information-seeking, waiting or combinations of supported capabilities, not paraphrases or a universal action menu.
+
+1. **Owner-scoped context assembly:** use the existing immutable DecisionContext: L1 verified and consumed Percepts/Observations, L2 WorkingMemory, L3 authorized retrieved Memory, L4 Beliefs/Goals/Personality/SelfModel, cross-layer Emotion/Motivation and L5 feedback. Preserve facts, observations, beliefs, recollections and unknown information as distinct evidence. No other owner's cognition or unrestricted WorldState access is granted.
+2. **Multi-candidate generation:** propose bounded intention-oriented alternatives. An unfamiliar method is a proposal, not an invented capability, permission, Observation or world fact.
+3. **Candidate validation:** independently check structure, locally established owner/provenance, bounded content, target references, capabilities/constraints and authority boundaries. Reject unsupported factual/outcome claims and authority-shaped output; never strip invalid authority fields and reuse the remainder. Preserve the existing distinction between surfaced authority rejection and ordinary format/provider fallback.
+4. **Hard-constraint evaluation:** determine eligibility from verified identity, authorization, available capability and known preconditions or prohibitions. Confirmed invalidity and missing information differ. Unknown feasibility remains uncertain and cannot become an invented fact or automatic success; actual causal feasibility remains Resolution-owned. This conceptual eligibility stage is not a new implemented validator or grant.
+5. **Soft preference evaluation:** rank eligible alternatives using supported owner-local Personality, Goals, Beliefs, Memory, WorkingMemory, Emotion, Motivation, SelfModel, attention/risk modulation, expected cost and uncertainty; use relationships only where authorized data and an existing contract support them. Model estimates are subjective inputs, never authoritative facts or calibrated success probabilities. The evaluator remains replaceable.
+6. **Individualized adjudication:** permit explicitly bounded, cognitively or situationally grounded departures from the highest-ranked alternative. Personality, Emotion, Motivation and impulse modulation cannot override hard constraints or grant capabilities. Generalized bounded irrationality is an approved direction, not unrestricted randomness or a claim of complete implementation.
+7. **Selection or abstention:** a decision turn need not force action. Abstention, waiting, observation, information-seeking or deferral must use existing supported proposal/no-selection behavior; this contract adds no action type or API.
+8. **ActionProposal:** selection emits intended attempts only. Preserve ActionProposal → Attempt → Resolution → EventFactory → EventProcessor → WorldState / ObservableFact / Observation. Neither generation nor evaluation may create authoritative Events, declare success, force NPC reactions, manufacture Observations, grant permissions or bypass Resolution.
+9. **Experience and authorized cognition update:** distinguish intention, attempt, formal outcome, actual Observation and consumed experience. Only supported, properly consumed experience may use existing cognition and memory-write authorization. Unselected candidates and reasoning are not automatically experienced facts or Memory writes. Internal analysis must not bypass Presentation.
+
+**Bounded active recall:** when information is insufficient, the approved direction allows additional owner-scoped recall through existing L5 / MemoryQuery / MemoryRetriever and a finite reassessment. Only authorized, semantically retrievable canonical Memory may be returned; recall is not objective truth. Retrieval and decision review share their existing hard limits, never replenish one another, and exhaustion preserves uncertainty. Preserve two retrievals, two L5 feedback rounds, five results per query, at most six candidates, five plan steps, one optional model call, 16,000 output characters and one decision review; other existing input, field and list bounds also remain unchanged. No new Store, schema, retrieval service, persistence format or reasoning loop is introduced.
+
+**Implementation status:** Phase 12.4 supplies bounded candidate generation/validation, deterministic owner-context ranking, clipped impulse modulation and finite decision review; Phase 12.2 supplies bounded owner-scoped retrieval during context preparation. Semantic diversity quality, complete hard/soft separation, generalized bounded irrationality, recall coupled to candidate reassessment and comprehensive social reasoning are not claimed implemented or validated. They remain future extensions under the approved boundaries. Existing placeholder/opt-in execution paths, validation history and unresolved Resolution limitations below remain applicable.
+
 **Implemented decision proposal path; autonomous world outcomes remain Resolution-owned.** `AgentTurn` supplies the existing owner-scoped immutable `DecisionContext` to the extended `AgentDecision`. `DeterministicSituationAssessmentPolicy` projects only that Agent's verified Percepts, WorkingMemory, retrieved Memory, Beliefs, SelfModel, Personality, Goals, Emotion, Motivation/DecisionModulation, and L5 feedback into a bounded subjective view. Observable facts, subjective Beliefs, recollections, and unavailable information remain separate; no WorldState or other Agent Store is consulted.
 
 `ModelAssistedCandidatePolicy` supports one optional `DecisionLanguageModelProvider` call per turn. `OpenAICompatibleDecisionProvider` is an optional standard-library HTTP adapter; it is not enabled by default and does not require a specific local runtime or cloud vendor. Structured model candidates are size/schema/owner checked; outcome claims and claims about NPC reactions, authority, observations, cognition, or unsupported fields are rejected rather than stripped and reused. Authority-shaped rejection is surfaced as `PermissionError`; invalid format, timeout, or no provider selects the deterministic fallback. The fallback derives open-ended attempts from active Goal text and may add a generic information-seeking alternative under uncertainty. It is an automation baseline, not a fixed action menu or general behavior generator.
@@ -3815,6 +4063,10 @@ The reconstruction entry point also requires the currently active `SimulationRun
 
 ## RestoreCoordinator — controlled activation boundary
 
+ActiveRuntimeSlot initialization qualification is governed only by its private `_initialization` state and exact owner token. `_initialization_failures` is auxiliary diagnostic evidence, not lifecycle authority. Normal failure evidence is written only by the verified owner while holding the initialization control lock. Failed terminalization does not perform a second non-blocking acquisition or supplement shared evidence: previously saved evidence remains intact, and operation/terminalization exceptions remain observable through the established Python 3.10-compatible propagation chain and original exception identities. Incomplete terminalization remains non-COMPLETE, cannot regain initialization qualification, and is rejected by normal consumers without automatic retry. V1 does not guarantee safety against every arbitrary asynchronous interruption inside Python standard-library lock primitives; this non-goal does not relax application-level owner authorization, lock discipline, state transitions or consumer isolation.
+
+Candidate activation is exclusive per RuntimeWriteFence, including final validation and publication. Same-candidate synchronous nested activation is rejected with PermissionError; different candidates remain independent. The existing RLock and Fence-before-Registry order are retained. A process-local activation token is checked after final callbacks and before lifecycle mutation, without repeating providers or trust checks. Cold Publisher startup cleanup requires the matching failed activation token and no acquired ActiveRuntimeSlot. These tokens are not persisted or restored execution permissions. This finite rule does not close the separate SaveManager Catalog lock-order issue (P0-B/L02).
+
 `runtime.recovery.RestoreCoordinator` is the only supported publisher for a factory-issued `StagedRuntime`. `ActiveRuntimeSlot` provides one synchronized active-reference boundary per host composition. The coordinator serializes requests and re-verifies the original signed bundle, WorldState contents, all six canonical cognition Stores, child EventHistory lineage, assembly bindings, Timeline/tick and checkpoint anchor before freezing the old Runtime. A failed pre-freeze validation leaves the active Runtime untouched.
 
 Freeze and final commits serialize on each RuntimeWriteFence lock. The old fence enters a coordinator-owned frozen state and advances its generation; public unfreeze calls cannot reactivate it during recovery. Once publication succeeds, the old fence is permanently retired, so old Provider results and permits cannot capture a replacement generation. If failure occurs before publication, the coordinator may resume the old Runtime only after the old generation has advanced; previously issued permits remain invalid. If rollback safety is uncertain after old-fence retirement, the slot enters `RECOVERY_REQUIRED` and remains non-writable.
@@ -4042,6 +4294,26 @@ Resolution 候选绑定原 Attempt、配置和实际读取的状态来源；Even
 
 Contact: ankorgine@outlook.com
 
-## Runtime-local Session Authority
+### Objective–subjective separation v1.0 (approved principle)
 
-Trusted desktop composition creates a fresh, exact-Runtime admission for each PlayerSession. Runtime publishes qualification only after one-shot initialization; a binding alone is descriptive, not transferable authority. Session invalidation is monotonic and suspends the controlled Actor independently of generation. Pending invalidation is finalized at the outermost commit/snapshot boundary before the Fence is released. This foundation does not claim that all Player/NPC/Factory consumers have been migrated, or implement Gateway close/leave integration.
+EP-A03 separates NPC-selected speech, authenticated player speech and application system notification at the final input boundary. A finite, process-local Event association is checked by EventProcessor before PREPARING and by Dialogue consumers in the verified processing context. A system seal alone grants no Dialogue permission. The typed Runtime-bound SystemDialoguePrincipal/v1 has no world Entity or location and cannot speak as an NPC; its notification uses the addressed recipient's canonical location and a distinct system_notification_delivered fact. Historical integrity does not restore live execution permission. The normative details are in DATA_CONTRACTS.md, “Dialogue input provenance v1 (EP-A03)”.
+
+NarrativeGuidance/v1 is a reserved, independent future domain contract, not an extension of SystemDialoguePrincipal. Notification conveys information; guidance expresses narrative preferences; steering may influence bounded soft priorities; formal world execution retains its existing authorization. Future candidate ranking, scheduling, exploration and pacing consumers must independently validate a typed source, scope, validity, Runtime/Timeline and bounded influence. Guidance may not commit facts/Events, override NPC decisions, write Belief/Memory, issue execution permission or force a unique outcome. EP-A03 adds no Narrative Director, provider, scoring or steering implementation; absent future installation, behavior is unchanged. See the reserved future boundary in DATA_CONTRACTS.md.
+
+Formal action source enforcement distinguishes adjudication from execution authority: EventFactory binds a live B3, authenticated player-request, existing signed Life/Relationship source, or explicitly installed Take-only host request; EventProcessor rechecks it before first application. Ordinary system Event ingress is separate. The detailed source and lifetime contracts are in DATA_CONTRACTS.md, “Formal action execution source closure (OC-05)” and “HostTakeSource/v1”. The production `anchor_desktop.host` composition root defaults to no host Take authority; explicit policy and canonical Actor scope permit independent per-request approval. TakePolicy still governs domain eligibility and Resolution still adjudicates the result. Unbound standalone host actions remain unsupported. No general host-plan authority, parallel Store, execution engine or historical fingerprint format is introduced.
+
+PC-01 constrains successful and failed HostTake Handler submissions centrally: the independently revalidated live receipt triggers complete actual WorldUpdate checks before APPLYING and at final write-scope issuance, including failures with no Take effect. Success reuses the existing possession transition; failure permits only the canonical empty update while preserving the legitimate failed Event/History path. Final apply remains bound to that exact submission. Pre-apply rejection and uncertain post-boundary recovery-required remain distinct; no rollback, new authority, historical re-signing or cross-domain permission is introduced. Exact fields and failure semantics belong to the HostTakeSource/v1 data contract.
+
+Confirmed failures now share a source-independent central empty-write constraint. Factory seals the original Resolution result in its existing process-local source receipt; central submission validation independently rechecks execution provenance after Handler calculation and at final write-scope issuance, then enforces the canonical empty update for failure. This adjudication projection grants no authority and is not restored from History. NPC and player failures retain formal signed failure records without additional world effects. PC-01 and Boolean domain-specific exact-write protection remain mandatory. The normative field/consumer inventory and recovery boundary are in DATA_CONTRACTS.md, “Formal action execution source closure (OC-05)”.
+
+WB-01 adds a bounded Resolution-to-write-set boundary for existing successful effects as well. Factory binds the independently computed domain update before Handler execution; Processor recomputes and compares the complete actual update at PREPARING and final write-scope issuance. Door, passage, Boolean and Take Handlers delegate to their owning read/validate/project functions; Life and relationship effects retain independent grants. A Handler is an adapter, not the issuer of its own write authority. Unknown/multiple effects fail closed, and no-effect results retain the existing empty update. The process-local binding is excluded from persistence; final apply checks exact submitted object identities. See DATA_CONTRACTS.md, ResolutionWriteSet/v1, for authoritative fields and lifecycle. This does not close B3 copied-Context reference lifetime or prove production assembly of every domain.
+
+Boolean operation initiation uses separate player and host paths. PlayerActionService binds an exact optional physical operation to an authenticated request and authorized observed object. A separate HostPhysicalSource/v1 is absent by default and can be installed only by explicit application composition with registered Actors, exact installed target/operation/rule scope and an external per-request policy. It reuses the existing physics capture, Resolution, Factory, Processor and WorldState path; no new executor, Store, rules engine or general host authority is introduced. Its live receipts cannot substitute for HostTake, NPC B3, player, Life/Relationship or Dialogue sources and do not survive restore. Registry membership continuity is checked under the existing registry lock through new application; the final write boundary checks the complete actual Boolean WorldUpdate, not only its Event declaration. The JSON example's approach uses PlayerActionService; Boolean automation requires explicit Actor scope and operation scope/policy instead of deriving permission from observation identity or iteration over content. See DATA_CONTRACTS.md, “HostPhysicalSource/v1 — finite Boolean operation provenance”, for normative lifecycle, failure, player request and B1/B2 boundaries.
+
+The authoritative WorldState and formally committed history describe objective entity identity, position, physical state, spatial relationships and events. A valid world state has one canonical position for an entity, independent of the observer. Character perception and cognition instead belong to an individual observer and describe that observer's information, not a replacement world.
+
+An egocentric spatial representation is relative to the observer's position, orientation or body; an allocentric representation is organized around environmental landmarks, objects or relationships. Polar coordinates are one optional representation, not a requirement. Different observers may represent the same environment differently, incompletely, uncertainly, inaccurately or using outdated information.
+
+Perception does not guarantee understanding; Memory need not remain current; inference does not establish objective truth. Subjective cognition cannot independently prove or modify world facts. Objective facts enter NPC cognition only through an authorized information path, and cognitive revision remains subject to existing evidence and governance contracts. These principles apply to vision, hearing, touch, spatial Memory, social cognition, Belief and multi-agent information asymmetry without granting new access or write authority.
+
+This is an approved architecture principle, not an implementation claim for general spatial representations or any sensory subsystem. Existing observation, cognition and formal world-commit boundaries remain authoritative; no parallel world, position, cognition or observation Store is introduced.

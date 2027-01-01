@@ -29,6 +29,7 @@ from cognitive_world.core.persistence import (
 )
 from cognitive_world.core.snapshot_bundle import SnapshotBundleManifest
 from cognitive_world.core.timeline import TimelineForkManifest
+from cognitive_world.runtime.failure_aggregate import FailureEntry, aggregate_failures
 from cognitive_world.runtime.reconstruction import (
     DependencyStrategy, RuntimeDependencyManifest, StagedRuntime,
     IsolatedRuntimeReconstructionFactory,
@@ -311,7 +312,37 @@ class SaveManager:
             resource_values["fork"] = fork.to_bytes()
         own_ids = {f"sha256:{sha256_hex(value)}" for value in resource_values.values()}
         transaction_id = str(uuid4())
-        with self._locked():
+        catalog_committed = False
+
+        @contextmanager
+        def publication_lock():
+            # Keep this operation's commit knowledge outside _locked.__exit__.
+            # Other callers of _locked retain their existing error semantics.
+            committed_error = None
+            committed_traceback = None
+            try:
+                with self._locked():
+                    try:
+                        yield
+                    except SaveCommittedError as error:
+                        committed_error = error
+                        committed_traceback = error.__traceback__
+                        raise
+            except Exception as error:
+                if not catalog_committed or error is committed_error:
+                    raise
+                if committed_error is None:
+                    raise SaveCommittedError(save_id, "save publication", str(error)) from error
+                # Preserve the existing committed exception itself, and retain
+                # its prior cause (including staging E/C) before adding exit C.
+                prior = committed_error.__cause__
+                failures = [] if prior is None else [
+                    FailureEntry("save_finalization", prior, prior.__traceback__),
+                ]
+                failures.append(FailureEntry("catalog_lock_exit", error, error.__traceback__))
+                raise committed_error.with_traceback(committed_traceback) from aggregate_failures(failures)
+
+        with publication_lock():
             catalog = self._load_catalog()
             saves: dict[str, dict[str, object]] = catalog["saves"]
             if replace_id is not None:
@@ -344,7 +375,6 @@ class SaveManager:
                                   "save_id": save_id, "operation": "replace" if replace_id else "create"})
             stage_dir = self.staging / transaction_id
             stage_dir.mkdir()
-            catalog_committed = False
             try:
                 refs: dict[str, str] = {}
                 for label, content in resource_values.items():
@@ -382,10 +412,20 @@ class SaveManager:
             except Exception as error:
                 # Catalog is the single commit point. Before it changes, old records
                 # stay authoritative; after it changes, recovery recognizes the txn ID.
-                if stage_dir.exists():
-                    self._remove_tree(stage_dir)
+                failure = error
+                original_traceback = error.__traceback__
+                try:
+                    if stage_dir.exists():
+                        self._remove_tree(stage_dir)
+                except Exception as cleanup_error:
+                    if not catalog_committed:
+                        raise
+                    failure = aggregate_failures((
+                        FailureEntry("save_finalization", error, original_traceback),
+                        FailureEntry("staging_cleanup", cleanup_error, cleanup_error.__traceback__),
+                    ))
                 if catalog_committed:
-                    raise SaveCommittedError(save_id, "save publication", str(error)) from error
+                    raise SaveCommittedError(save_id, "save publication", str(error)) from failure
                 raise
 
     def list_saves(self, *, timeline_id: str | None = None) -> tuple[SaveMetadata, ...]:
@@ -670,6 +710,8 @@ class SaveManager:
         body = {"version": 1, "lease_id": lease_id,
                 "resource_ids": sorted(set(resource_ids))}
         stream = open(lock_path, "x+b")
+        from .creation_custody import retain_creation_resource, creation_resource_effect
+        retain_creation_resource("runtime_lease_stream", stream)
         try:
             stream.write(b"0")
             stream.flush()
@@ -683,8 +725,13 @@ class SaveManager:
                 record.write(self._canonical(envelope))
                 record.flush()
                 os.fsync(record.fileno())
-        except BaseException:
-            stream.close()
+            creation_resource_effect("runtime_lease_stream", "lease_manifest_installed",
+                                     (runtime, lease_id, tuple(resource_ids), str(manifest_path)))
+        except BaseException as error:
+            from .creation_custody import record_creation_failure, creation_disposal_evidence
+            record_creation_failure(error)
+            with creation_disposal_evidence("runtime_lease_stream", self, "lease_creation_failure_close"):
+                stream.close()
             manifest_path.unlink(missing_ok=True)
             lock_path.unlink(missing_ok=True)
             raise

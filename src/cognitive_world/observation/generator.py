@@ -82,6 +82,22 @@ def _allows_reach_failure(event, evidence, observer_id, fact=None, event_history
         and (fact is None or fact == f) for f in evidence.observable_facts)
 
 
+def _allows_system_notification(event,evidence,observer_id,fact=None):
+    if (event.type!='system_notification' or not event.has_trusted_source('system')
+            or not evidence.has_trusted_source(event)
+            or event.metadata.get('principal_contract')!='SystemDialoguePrincipal/v1'
+            or event.metadata.get('recipient_id')!=observer_id or event.participants!=[observer_id]):
+        return False
+    context=evidence.event_time_context
+    facts=evidence.observable_facts if fact is None else (fact,)
+    return any(f.has_trusted_source(event) and f.fact_type=='system_notification'
+        and f.predicate=='system_notification_delivered' and f.subject_ref==observer_id
+        and f.value==event.changes[0]['text'] and f.location_id==event.metadata['location_id']
+        and context.fact_location_id==f.location_id
+        and any(owner==observer_id and position==f.location_id for owner,position,_ in context.observer_positions)
+        for f in facts)
+
+
 @dataclass(frozen=True)
 class VisibilityPolicy:
     """First narrow perception rule: a registered agent sees a lit-room change."""
@@ -93,13 +109,15 @@ class VisibilityPolicy:
         if (
             not isinstance(event, Event)
             or not event.has_trusted_source()
-            or event.type not in {"room_light_changed", "resolution", "environment_state_observed", "dialogue_input", "dialogue_reply", "object_observed", "container_inspected"}
+            or event.type not in {"room_light_changed", "resolution", "environment_state_observed", "dialogue_input", "dialogue_reply", "system_notification", "object_observed", "container_inspected"}
             or not isinstance(evidence, EventProcessingEvidence)
             or not evidence.has_trusted_source(event)
             or not isinstance(observer_id, str)
             or not observer_id
         ):
             return False
+        if event.type == 'system_notification':
+            return _allows_system_notification(event,evidence,observer_id)
         if event.type == "container_inspected":
             from cognitive_world.observation.container_inspection import allows_fact
             return any(allows_fact(event, evidence, observer_id, f, event_history) for f in evidence.observable_facts)
@@ -262,6 +280,7 @@ class ObservationGenerator:
                     or _allows_reach_failure(event, evidence, observer_id, fact, event_history)
                     or _allows_physical_result(event, evidence, observer_id, fact, event_history)
                     or _allows_take_result(event, evidence, observer_id, fact, event_history)
+                    or _allows_system_notification(event,evidence,observer_id,fact)
                     or
                     (event.type in {"dialogue_input", "dialogue_reply"} and fact.fact_type == ("social_input" if event.type == "dialogue_input" else "social_output") and fact.predicate == "utterance_delivered" and fact.subject_ref == observer_id and observer_id in event.participants and observer_id in {item[0] for item in context.observer_positions} and context.fact_location_id == fact.location_id and next((position for identity, position, _ in context.observer_positions if identity == observer_id), None) == fact.location_id and isinstance(fact.value, str))
                     or

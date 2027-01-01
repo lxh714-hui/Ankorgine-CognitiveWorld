@@ -153,7 +153,8 @@ class EventTreeExplorer:
         self._root_id = f"{self._tree_id}:root"
         self._branch_budget = branch_budget
         self._selected_id = proposal.metadata.get("selected_candidate_id")
-        trace = proposal.metadata.get("decision_trace", ())
+        from cognitive_world.cognition.action_expectation_source import proposal_trace
+        trace = proposal_trace(proposal)
         self._candidates = self._validated_trace(trace)
         if scheduler_finding_ids is not None:
             if not isinstance(scheduler_finding_ids, tuple) or any(

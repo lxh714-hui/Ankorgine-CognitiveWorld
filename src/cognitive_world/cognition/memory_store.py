@@ -200,11 +200,11 @@ class MemoryStore:
         if authority is not _AUTHORITY or self.write_fence is None:
             raise PermissionError("B3 write has no Runtime issuer")
         from cognitive_world.cognition.action_expectation_source import (
-            SOURCE_TYPE,ActionExpectationSourceBinding,verify_source_records,
+            SOURCE_TYPE,SOURCE_CLASSES,ActionExpectationSourceBinding,verify_source_records,
         )
         types = {EXPECTATION_TYPE: ActionExpectationRecord, ASSOCIATION_TYPE: ActionResultAssociation,
                  SOURCE_TYPE:ActionExpectationSourceBinding}
-        if (memory.type not in types or type(memory.content) is not types[memory.type]
+        if (memory.type not in types or (type(memory.content) not in SOURCE_CLASSES if memory.type==SOURCE_TYPE else type(memory.content) is not types[memory.type])
                 or memory.id != memory.content.record_id or memory.owner_id != memory.content.owner_id
                 or memory.source_event != (memory.content.event_id if memory.type == ASSOCIATION_TYPE else "")):
             raise PermissionError("B3 record envelope mismatch")

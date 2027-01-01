@@ -17,6 +17,7 @@ ASSOCIATION_PURPOSE = "cognitive-world/action-result-association/v1"
 POLICY = "attempt-result-association/v1"
 _AUTHORITY = object()
 _SELECTION = ContextVar("b3_selection", default=None)
+_RESULT_STORE = ContextVar("b3_result_validation_store", default=None)
 
 
 def _canonical(value):
@@ -74,6 +75,19 @@ class _SourceBindingReceipt:
     permit:object
 
 
+@dataclass(frozen=True)
+class _ActionExecutionReceipt:
+    """Live derivative of existing B3 authority; never persisted or reissued on restore."""
+    authority: object
+    issuer: object
+    expectation_id: str
+    result: object
+    event_snapshot: tuple
+
+    def __deepcopy__(self, memo):
+        return self
+
+
 def capture_selection_time():
     issuer=_SELECTION.get()
     if issuer is None:return None
@@ -83,7 +97,6 @@ def capture_selection_time():
 
 
 def bind_selection(proposal,tick,*,selected=None):
-    if proposal.metadata.get("candidate_source")=="npc_communication_v1":return proposal
     if tick is not None:
         issuer=_SELECTION.get()
         if (type(tick) is not _SelectionTime or tick.authority is not _AUTHORITY
@@ -144,8 +157,8 @@ class ActionResultAssociation(SystemOnlyMemoryContent):
 
 
 def validate_structure(record):
-    from cognitive_world.cognition.action_expectation_source import ActionExpectationSourceBinding,validate_source_structure
-    if type(record) is ActionExpectationSourceBinding:
+    from cognitive_world.cognition.action_expectation_source import SOURCE_CLASSES,ActionExpectationSourceBinding,validate_source_structure
+    if type(record) in SOURCE_CLASSES:
         validate_source_structure(record)
         return
     if type(record) not in (ActionExpectationRecord, ActionResultAssociation):
@@ -194,8 +207,8 @@ def validate_structure(record):
 
 def verify_signature(record, trust):
     validate_structure(record)
-    from cognitive_world.cognition.action_expectation_source import ActionExpectationSourceBinding,SOURCE_PURPOSE
-    purpose=(SOURCE_PURPOSE if type(record) is ActionExpectationSourceBinding else
+    from cognitive_world.cognition.action_expectation_source import SOURCE_CLASSES,ActionExpectationSourceBinding,SOURCE_PURPOSE
+    purpose=(SOURCE_PURPOSE if type(record) in SOURCE_CLASSES else
              EXPECTATION_PURPOSE if type(record) is ActionExpectationRecord else ASSOCIATION_PURPOSE)
     try:
         signature = bytes.fromhex(record.signature_hex)
@@ -211,9 +224,9 @@ def _verify_membership(record, history, lineage, checkpoint_tick):
         node = getattr(node, "_parent_history", None)
     if node is None:
         raise PermissionError("B3 record is outside Timeline ancestry")
-    from cognitive_world.cognition.action_expectation_source import ActionExpectationSourceBinding,SOURCE_TYPE
+    from cognitive_world.cognition.action_expectation_source import SOURCE_CLASSES,ActionExpectationSourceBinding,SOURCE_TYPE
     tick=(record.freeze_tick if type(record) is ActionExpectationRecord else
-          record.issued_tick if type(record) is ActionExpectationSourceBinding else None)
+          record.issued_tick if type(record) in SOURCE_CLASSES else None)
     if tick is not None:
         if tick > checkpoint_tick:
             raise PermissionError("expectation is later than checkpoint")
@@ -231,7 +244,7 @@ def _verify_membership(record, history, lineage, checkpoint_tick):
         if encoded is None:
             raise PermissionError("B3 record absent from inherited checkpoint")
         memory = cognitive_snapshot_codec().loads(encoded)
-        kind=(SOURCE_TYPE if type(record) is ActionExpectationSourceBinding else
+        kind=(SOURCE_TYPE if type(record) in SOURCE_CLASSES else
               EXPECTATION_TYPE if type(record) is ActionExpectationRecord else ASSOCIATION_TYPE)
         if (type(memory) is not Memory or memory.type != kind
                 or memory.owner_id != record.owner_id or memory.content != record):
@@ -241,7 +254,7 @@ def _verify_membership(record, history, lineage, checkpoint_tick):
 
 def verify_records(memories, *, history, trust, checkpoint_tick, lineage=None):
     from cognitive_world.cognition.action_expectation_source import (
-        SOURCE_TYPE,ActionExpectationSourceBinding,verify_source_records,
+        SOURCE_TYPE,SOURCE_CLASSES,ActionExpectationSourceBinding,verify_source_records,
     )
     verify_source_records(memories,trust,checkpoint_tick=checkpoint_tick)
     records = {}
@@ -253,7 +266,7 @@ def verify_records(memories, *, history, trust, checkpoint_tick, lineage=None):
         record = memory.content
         cls=(ActionExpectationSourceBinding if memory.type==SOURCE_TYPE else
              ActionExpectationRecord if memory.type==EXPECTATION_TYPE else ActionResultAssociation)
-        if (type(record) is not cls or memory.id != record.record_id or memory.owner_id != record.owner_id
+        if ((type(record) not in SOURCE_CLASSES if memory.type==SOURCE_TYPE else type(record) is not cls) or memory.id != record.record_id or memory.owner_id != record.owner_id
                 or memory.source_event != (record.event_id if cls is ActionResultAssociation else "")):
             raise PermissionError("malformed B3 Memory envelope")
         verify_signature(record, trust)
@@ -300,25 +313,55 @@ def verify_records(memories, *, history, trust, checkpoint_tick, lineage=None):
 
 class ActionExpectationIssuer:
     """One Runtime-bound issuer; pending execution markers are transient, not evidence."""
-    def __init__(self, *, context, fence, trust, context_provider):
+    def __init__(self, *, context, fence, trust, context_provider, processor=None):
+        self.processor = processor
         self.context, self.fence, self.trust = context, fence, trust
         self.history, self.clock = context.event_history, context.clock
         self.context_provider = context_provider
         self._registered = set()
         self._started = set()
         self._source_permits = {}
+        self._dialogue_bindings = {}
 
     def store_for(self, owner):
         from cognitive_world.cognition.memory_store import MemoryStore
         agent = self.context.agent_registry.get(owner)
         if agent is None:
             raise PermissionError("B3 owner is unregistered")
+        scoped = _RESULT_STORE.get()
+        if scoped is not None and scoped[0] is self and scoped[1] == owner:
+            _, _, provider, store, character_id = scoped
+            if (self.context_provider is not provider or agent.character_id != character_id
+                    or type(store) is not MemoryStore or store.write_fence is not self.fence):
+                raise PermissionError("B3 application Store binding changed")
+            return store
         context = self.context_provider(agent)
         if context.owner_id != owner or type(context.memory_store) is not MemoryStore:
             raise PermissionError("B3 canonical owner Store unavailable")
         if context.memory_store.write_fence is not self.fence:
             raise PermissionError("B3 Store belongs to another Runtime")
         return context.memory_store
+
+    @contextmanager
+    def result_validation_scope(self, event):
+        """Pin the existing owner Store while History is still quiescent.
+
+        This is one synchronous application read context, not a permission
+        cache: every source/result/permit check still runs during submission.
+        """
+        receipt = getattr(event, '_action_execution_receipt', None)
+        if type(receipt) is not _ActionExecutionReceipt or receipt.issuer is not self:
+            yield
+            return
+        self.validate_resolution_event(event, receipt)
+        owner = receipt.result._attempt_snapshot[1]
+        store = self.store_for(owner)
+        agent = self.context.agent_registry.get(owner)
+        token = _RESULT_STORE.set((self, owner, self.context_provider, store, agent.character_id))
+        try:
+            yield
+        finally:
+            _RESULT_STORE.reset(token)
 
     def _issue_npc_source(self,proposal,selected,stamp):
         from cognitive_world.decision.autonomous import ActionCandidate
@@ -331,6 +374,25 @@ class ActionExpectationIssuer:
                 or tuple(proposal.reasoning_refs)!=selected.source_refs):
             raise PermissionError("NPC source is not the actual validated selection")
         self.fence.require_candidate_origin(stamp.permit)
+        if (type(proposal.metadata.get('decision_schema_version')) is not int
+                or proposal.metadata['decision_schema_version'] != 1):
+            raise PermissionError('new NPC source issuance requires v1 selection admission')
+        if proposal.metadata.get('decision_schema_version') == 1:
+            from cognitive_world.decision.selection_context import SelectionContext, candidate_record
+            context = getattr(proposal, '_selection_context', None)
+            if type(context) is not SelectionContext:
+                raise PermissionError('missing v1 diagnostic admission')
+            context.__post_init__()
+            inputs = context.projection['inputs']
+            record = next((c for c in inputs['candidates'] if c['candidate_id'] == selected.candidate_id), None)
+            if record != candidate_record(selected):
+                raise PermissionError('selected candidate payload substitution')
+            expected_parameters = {k: getattr(selected, k) for k in ('goal_id','intent','method','tools',
+                'required_capabilities','preconditions','steps','expected_result','uncertainties',
+                'estimated_risk','estimated_cost','commitment','domain_payload')}
+            if (proposal.parameters != expected_parameters or proposal.action_type != selected.intent
+                    or proposal.target_refs != ([] if selected.target is None else [selected.target])):
+                raise PermissionError('conflicting selected candidate execution substitution')
         return self._publish_source(proposal,"npc_selected","free_text",
             NpcSelectedExpectation(selected.candidate_id,stamp.tick,selected.expected_result),stamp.tick)
 
@@ -348,20 +410,37 @@ class ActionExpectationIssuer:
 
     def _publish_source(self,proposal,kind,representation,data,tick):
         from cognitive_world.cognition.action_expectation_source import (
-            ActionExpectationSourceBinding,SOURCE_POLICY,SOURCE_TYPE,SOURCE_PURPOSE,source_id,
+            ActionExpectationSourceBinding,SOURCE_CLASSES,ActionSelectionSourceBindingV2,SOURCE_POLICY,SOURCE_TYPE,SOURCE_PURPOSE,source_id,
         )
         from cognitive_world.resolution.causal import ActionInterpreter
+        if kind == 'npc_selected' and (type(proposal.metadata.get('decision_schema_version')) is not int
+                or proposal.metadata['decision_schema_version'] != 1):
+            raise PermissionError('new NPC source publication requires v1 selection admission')
         permit=RuntimeWriteFence.bind_current_permit()
         with self.fence.commit_scope():
             self.fence.require_candidate_origin(proposal.runtime_write_permit)
             store=self.store_for(proposal.agent_id)
             identity=source_id(self.history.timeline_id,proposal.agent_id,proposal.proposal_id)
             prior=store.get_memory(identity)
-            if prior is not None and (prior.type!=SOURCE_TYPE or type(prior.content) is not ActionExpectationSourceBinding):
+            if prior is not None and (prior.type!=SOURCE_TYPE or type(prior.content) not in SOURCE_CLASSES):
                 raise PermissionError("conflicting source binding envelope")
             binding=ActionExpectationSourceBinding(1,identity,SOURCE_POLICY,kind,proposal.agent_id,
                 self.history.timeline_id,proposal.proposal_id,ActionInterpreter().proposal_fingerprint(proposal),
                 representation,data,tuple(proposal.reasoning_refs),tick if prior is None else prior.content.issued_tick,"")
+            if proposal.metadata.get('decision_schema_version') == 1:
+                from cognitive_world.decision.selection_context import SelectionContext, candidate_record
+                context = getattr(proposal, '_selection_context', None)
+                if type(context) is not SelectionContext:
+                    raise PermissionError('missing v1 selection context')
+                context.__post_init__()
+                inputs = context.projection['inputs']
+                if (inputs['runtime']['timeline_id'] != self.history.timeline_id
+                        or inputs['runtime']['generation'] != permit.restore_generation
+                        or inputs['runtime']['session_id'] != permit.session_id):
+                    raise PermissionError('stale selection context origin')
+                binding=ActionSelectionSourceBindingV2(2,identity,SOURCE_POLICY,kind,proposal.agent_id,
+                    self.history.timeline_id,proposal.proposal_id,binding.proposal_digest,
+                    representation,data,tuple(proposal.reasoning_refs),binding.issued_tick,'',context.canonical_json.decode('utf-8'))
             validate_structure(binding)
             if prior is not None:
                 verify_signature(prior.content,self.trust)
@@ -394,13 +473,17 @@ class ActionExpectationIssuer:
                 raise PermissionError("untrusted proposal source reference")
             self.fence.require_candidate_origin(receipt.permit)
             binding=receipt.binding
+            if binding.version == 2:
+                context = getattr(proposal, '_selection_context', None)
+                if context is None or context.canonical_json.decode('utf-8') != binding.selection_context_json:
+                    raise PermissionError('selected diagnostics/context changed')
             stored=self.store_for(proposal.agent_id).get_memory(binding.record_id)
             if (stored is None or stored.content!=binding or binding.timeline_id!=self.history.timeline_id
                     or binding.proposal_id!=proposal.proposal_id or binding.owner_id!=proposal.agent_id
                     or binding.proposal_digest!=ActionInterpreter().proposal_fingerprint(proposal)):
                 raise PermissionError("conflicting selected proposal changed before expectation freeze")
             verify_signature(binding,self.trust)
-            return {"version":1,"record_id":binding.record_id,"content_digest":source_digest(binding)}
+            return {"version":binding.version,"record_id":binding.record_id,"content_digest":source_digest(binding)}
 
     def freeze(self, attempt, proposal, *, origin):
         permit = RuntimeWriteFence.bind_current_permit()
@@ -426,7 +509,7 @@ class ActionExpectationIssuer:
                         and memory.content.timeline_id != timeline):
                     raise PermissionError("ancestor Attempt cannot be executed on a child Timeline")
             from cognitive_world.cognition.action_expectation_source import (
-                ActionExpectationSourceBinding,NpcSelectedExpectation,attempt_source_reference,
+                SOURCE_CLASSES,ActionExpectationSourceBinding,NpcSelectedExpectation,attempt_source_reference,
                 validate_attempt_source,validate_expectation_source,AmbiguousActionExpectationSource,
             )
             reference=attempt_source_reference(attempt._resolution_snapshot())
@@ -435,7 +518,7 @@ class ActionExpectationIssuer:
                 if reference_for_proposal(proposal)!=reference:
                     raise PermissionError("selected proposal source differs from final Attempt")
             source_memory=store.get_memory(reference["record_id"])
-            if source_memory is None or type(source_memory.content) is not ActionExpectationSourceBinding:
+            if source_memory is None or type(source_memory.content) not in SOURCE_CLASSES:
                 raise AmbiguousActionExpectationSource("required trusted action source is unavailable")
             binding=source_memory.content
             verify_signature(binding,self.trust)
@@ -484,6 +567,66 @@ class ActionExpectationIssuer:
             if record.record_id not in self._registered or record.record_id in self._started:
                 raise PermissionError("B3 Attempt already started or restored incomplete; do not replay")
             self._started.add(record.record_id)
+
+    def _validate_live_action_result(self, result, identity):
+        from cognitive_world.resolution.result import ResolutionResult
+        from cognitive_world.cognition.action_expectation_source import (
+            SOURCE_CLASSES, ActionSelectionSourceBindingV2, attempt_source_reference,
+            verify_source, validate_expectation_source,
+        )
+        if type(result) is not ResolutionResult or not result._has_valid_confirmation():
+            raise PermissionError('action source requires an intact controlled Resolution')
+        snapshot = result._attempt_snapshot
+        if type(snapshot) is not tuple or len(snapshot) != 9:
+            raise PermissionError('action source requires the complete Attempt')
+        store = self.store_for(snapshot[1])
+        memory = store.get_memory(identity)
+        if (memory is None or memory.type != EXPECTATION_TYPE
+                or type(memory.content) is not ActionExpectationRecord):
+            raise PermissionError('canonical action expectation is unavailable')
+        record = memory.content
+        verify_signature(record, self.trust)
+        if (record.record_id not in self._registered or record.record_id not in self._started
+                or record.timeline_id != self.history.timeline_id
+                or record.owner_id != snapshot[1] or record.proposal_id != snapshot[2]
+                or record.attempt_id != snapshot[0] or record.attempt_json != _canonical(snapshot).decode('utf-8')
+                or record.attempt_fingerprint != Attempt.fingerprint_snapshot(snapshot)
+                or result.attempt_id != record.attempt_id
+                or result.metadata.get('simulation_tick') not in (None, self.clock.current_time)):
+            raise PermissionError('action result is not the current registered Attempt')
+        reference = attempt_source_reference(snapshot)
+        source_memory = store.get_memory(reference['record_id'])
+        if source_memory is None or type(source_memory.content) not in SOURCE_CLASSES:
+            raise PermissionError('canonical action source is unavailable')
+        source = source_memory.content
+        verify_source(source, self.trust)
+        validate_expectation_source(record, source)
+        if source.source_kind == 'npc_selected' and type(source) is not ActionSelectionSourceBindingV2:
+            raise PermissionError('historical NPC source cannot authorize current execution')
+        permit = self._source_permits.get(source.record_id)
+        self.fence.require_candidate_origin(permit)
+        self.fence.require_current_permit(permit)
+        return record
+
+    def authorize_resolution_event(self, result, event, identity):
+        with self.fence.commit_scope():
+            record = self._validate_live_action_result(result, identity)
+            if (event.metadata.get('action_expectation_id') != record.record_id
+                    or event.metadata.get('action_proposal_id') != record.proposal_id
+                    or event.metadata.get('attempt_id') != record.attempt_id
+                    or event.metadata.get('attempt_fingerprint') != record.attempt_fingerprint
+                    or event.cause != record.attempt_id
+                    or event.id != 'event:' + result.resolution_id
+                    or event.simulation_tick != self.clock.current_time):
+                raise PermissionError('formal Event differs from its authorized action result')
+            return _ActionExecutionReceipt(_AUTHORITY, self, identity, result, event._source_snapshot())
+
+    def validate_resolution_event(self, event, receipt):
+        with self.fence.commit_scope():
+            if (type(receipt) is not _ActionExecutionReceipt or receipt.authority is not _AUTHORITY
+                    or receipt.issuer is not self or receipt.event_snapshot != event._source_snapshot()):
+                raise PermissionError('missing or substituted live action execution receipt')
+            self._validate_live_action_result(receipt.result, receipt.expectation_id)
 
     def associate(self, event):
         identity = event.metadata.get("action_expectation_id")

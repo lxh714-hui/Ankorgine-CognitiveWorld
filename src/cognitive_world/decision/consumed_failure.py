@@ -54,20 +54,27 @@ def same_interaction_target(left, right):
         return False
 
 
-def reach_failure_applies(failure, world, history):
+def reach_failure_applies(failure, world, history, *, _audit=None):
     if world is None or history is None:
         raise PermissionError("consumed feedback has no canonical applicability context")
     from cognitive_world.resolution.interaction_range import capture_reach
     event=history.get_event(failure.event_id)
     source=confirmed_reach_failure_source(event)
+    entry = {'event_id': failure.event_id, 'event': event, 'reach': None, 'reads': (), 'applicable': False}
+    if _audit is not None:
+        _audit.append(entry)
     if source is None:return False
     target=InteractionReference.parse(failure.target).identifier
     state=world.environment.get(target)
     if state is None:return False
     reach=capture_reach(world,failure.owner_id,target,state.interaction_location_id)
+    if _audit is not None:
+        entry.update(reach=reach, reads=tuple(world.read_state_slot(slot, event_history=history) for slot in reach.slots))
     # This is an engine applicability fence, not an Observation or a new fact.
-    return (reach.configured and reach.status=="out_of_reach" and
+    result = (reach.configured and reach.status=="out_of_reach" and
         all(world.verify_state_slot_record(r,event_history=history) for r in source["state_slot_reads"]))
+    entry['applicable'] = result
+    return result
 
 
 def process_with_feedback(turn, context, observations, *, beliefs, goals):
