@@ -511,3 +511,75 @@ def _bound_turn(history):
     turn = AgentTurn()
     turn.cognitive_runtime._bind_observation_history(history)
     return turn
+
+
+def _wp04_situation(goal, *, passage=False):
+    from dataclasses import replace
+    from cognitive_world.decision.autonomous import ObservedAffordance, SituationGoal
+
+    predicate, value = ("passage_destination", "走廊") if passage else ("door_open", "False")
+    fact = SituationFact("zz-percept", "zz-event", "environment_state", predicate, value,
+                         subject_ref="route" if passage else "door")
+    opportunity = ObservedAffordance(
+        "passage_traversal" if passage else "door_operation", fact.subject_ref, "room",
+        "walk through" if passage else "push open",
+        ("locomotion" if passage else "manual_manipulation",),
+        (fact.percept_id, fact.source_event_id),
+    )
+    return replace(_assessment(), goals=(SituationGoal("g", goal, 1., 1., False),),
+                   observed_facts=(fact,), affordances=(opportunity,))
+
+
+@pytest.mark.parametrize("goal,passage,target", [
+    ("打开这扇门", False, "door"), ("前往走廊", True, "route"),
+    ("open the door", False, "door"), ("move to 走廊", True, "route"),
+    ("不要打开门", False, None), ("阻止别人开门", False, None),
+    ("如果有危险就前往走廊", True, None), ("维护观测区", True, None),
+], ids=[f"A{i:02}" for i in range(1, 9)])
+def test_wp04_intent(goal, passage, target):
+    from cognitive_world.decision.autonomous import _reaction_candidates, _HOLD
+
+    situation = _wp04_situation(goal, passage=passage)
+    *actions, hold = _reaction_candidates(situation)
+    assert hold.strategy == _HOLD and hold.target is None
+    assert [c.target for c in actions] == ([] if target is None else [target])
+    if actions:
+        assert actions[0].goal_id == "g"
+        assert actions[0].source_refs == ("zz-percept", "zz-event")
+
+
+@pytest.mark.parametrize("case", ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08"])
+def test_wp04_evidence(case):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from cognitive_world.decision.autonomous import _reaction_candidates
+
+    s = _wp04_situation("打开门")
+    goal, fact, opportunity = s.goals[0], s.observed_facts[0], s.affordances[0]
+    if case in ("B01", "B04"):
+        inputs = ({"goals": (Goal("g", "other", "打开门"),)} if case == "B01"
+                  else {"percepts": (SimpleNamespace(observer_id="other"),)})
+        with pytest.raises(PermissionError):
+            DecisionContext(cognition_state=CognitionState(s.owner_id), **inputs)
+        return
+    if case == "B02":
+        s = replace(s, goals=(replace(goal, status="completed"),))
+    elif case == "B03":
+        s = replace(s, goals=(replace(goal, blocked=True),))
+    elif case == "B05":
+        s = replace(s, observed_facts=(replace(fact, fact_type="unverified"),))
+    elif case == "B06":
+        s = replace(s, observed_facts=(fact, replace(fact, subject_ref="other", percept_id="p")),
+                    affordances=(opportunity, replace(opportunity, target_ref="other",
+                                                       source_refs=("p", "zz-event"))))
+    elif case == "B07":
+        noise = tuple(replace(fact, percept_id=str(i), subject_ref=str(i)) for i in range(10))
+        action, _ = _reaction_candidates(replace(s, observed_facts=noise + (fact,)))
+        assert action.source_refs == opportunity.source_refs
+        return
+    else:
+        s = replace(s, observed_facts=(replace(fact, subject_ref="new-instance:door"),))
+    hold, = _reaction_candidates(s)
+    assert hold.target is None
+    if case == "B06":
+        assert hold.uncertainties == ("ambiguous_target",)

@@ -1,5 +1,48 @@
 # Repository Status
 
+## WP-04 — Final independent re-acceptance
+
+**ACCEPT WITH EXPLICIT LIMITATIONS** ratified by the Project Owner for [goal-linked opportunities and trusted inaction](ARCHITECTURE.md#wp-04--goal-linked-opportunities-and-trusted-inaction). WP04-F01 blocked hold conversion through ActionPipeline. Direct interpretation remained possible until WP04-F02. Independent new-world and cold-restore probes each rejected three submissions (a live copy before and after consumption and a copy made after consumption), with zero Provider calls, Attempt constructions or downstream NPC Events. Physical door opening, passage traversal and genuine `unresolved` remained distinct.
+
+### WP-04 historical independent regression results
+
+| Suite | Passed | Failed | Skipped | Seconds |
+|---|---:|---:|---:|---:|
+| WP-04 including F01-A–H and F02-A–F | 54 | 0 | 0 | 8.68 |
+| WP-03 | 44 | 0 | 0 | 5.15 |
+| Five-module compatibility | 645 | 0 | 0 | 28.51 |
+| Save/restore end to end | 36 | 0 | 0 | 49.34 |
+| Independent external probes | 2 | 0 | 0 | 1.77 |
+| Scheduler / Runtime / Presentation | 389 | 23 | 1 | 11.76 |
+| Agent / Decision / Host and related | 384 | 5 | 0 | 58.81 |
+
+Suites overlap. The pre-F02 comparison returned 389 passed, 23 failed, one skipped and 378 passed, five failed respectively for the last two suites. All 28 historical failure identities matched. The review compared normalized assertions, exceptions and call paths and checked imported module identities. No new failure or changed cause was identified.
+
+- Scheduler / Runtime (14): 13 missing Runtime B3 issuer paths and one missing `decision_trace`.
+- Presentation / migration (9): eight trusted PlayerSession admission failures before downstream safety assertions and one desktop dependency in `examples/json_objects.py`.
+- Additional related failures (5): two trusted PlayerSession admission failures and three missing Runtime B3 issuer paths.
+
+These failures remain open. The real Ollama integration was skipped by opt-in policy. Controlled fixtures and offscreen checks do not establish live model behavior, visible Qt delivery or default long-run NPC frequency, relevance or perceptibility. D09 remains deferred.
+
+### WP-04 accepted file identities
+
+Final SHA-256 at independent re-acceptance, including both repairs:
+
+| File | SHA-256 |
+|---|---|
+| `src/cognitive_world/agent/action_loop.py` | `C32CB4B8FC379D4607AD1C23AA3FFF8A3B280B1AAFC1A3637A16B6D888FEC7DE` |
+| `src/cognitive_world/decision/action_pipeline.py` | `B5AA6173EADF7A543DFAD11D5FC1FB3661CABD53A3BF480C1A5F0CB377A52942` |
+| `src/cognitive_world/decision/agent_decision.py` | `04566B768F437950E14729E6EA6CE1D16811ECD4BADBFEB7127C614F21C1BBDD` |
+| `src/cognitive_world/decision/autonomous.py` | `96EB13DC43789561585D6DFA6524E33BF91182F82B46921F1510CCE45F293D16` |
+| `src/cognitive_world/resolution/causal.py` | `CFB18E2202053B5AF04EA58A24F6878C655D17D7574EA852B740F7DB0A0EC013` |
+| `src/cognitive_world/runtime/runtime.py` | `91074EAD3C47AC21F423874795F62A108C8C264231AB28EFD08D87B9A4A33FCB` |
+| `tests/test_agent_action_loop.py` | `0B9483A1D5F3055113CD4820BCB756C64C90330815D06577FEDB04DE1FB968C6` |
+| `tests/test_anchor_new_world_host.py` | `73571C015FB91E1BA192804C17DF213ADC16CBEE1C6B67992B775209D4DDEE60` |
+| `tests/test_autonomous_agent_decision.py` | `B9C33AE71B373328383FE66E57B042D6675413E38E4423B6DC70B710E2A8FD18` |
+| `tests/test_runtime_agent_execution.py` | `7AE80631C9D55BB14DBFD0033DDB7C93CB121F6AF67D19666905FBFD925E7203` |
+
+Provider instance ownership, server-side execution outcome, Provider termination, Worker Coverage, Executor Termination, actual presentation and user confirmation each remain independently **UNKNOWN**. Production Relay **OPEN**. Application Exit **PENDING / UNRESOLVED** with **UNCONDITIONAL** veto. D3 **PARTIALLY CLOSED**. OD-6 **DIRECTION APPROVED ONLY**. Prior decisions and OD-1 through OD-7 remain in force. PROVENANCE-UNRESOLVED. No lifecycle or release authority is granted.
+
 ## WP-03 — Final independent re-acceptance
 
 The Project Owner ratified **ACCEPT WITH EXPLICIT LIMITATIONS** for [one bounded NPC turn](ARCHITECTURE.md#wp-03--one-bounded-npc-turn). The first audit rejected the restore path. It recorded a trigger but no reaction batch because the B3 issuer still referenced the pre-validation provider. WP03-F01 corrected the trusted binding. Independent Gateway probes confirmed one returned observer turn after both new entry and cold restore, with the clock unchanged.

@@ -7,7 +7,8 @@ from cognitive_world.agent.runtime_agent import RuntimeAgent
 from cognitive_world.agent.turn import AgentTurn
 from cognitive_world.core.event import Event
 from cognitive_world.decision.action_pipeline import ActionPipeline
-from cognitive_world.decision.agent_decision import AgentDecision
+from cognitive_world.decision.agent_decision import AgentDecision, _ReactionChoice
+from cognitive_world.decision.autonomous import _HOLD
 from cognitive_world.decision.action_proposal import ActionProposal
 from cognitive_world.decision.attempt import Attempt
 from cognitive_world.event import EventFactory
@@ -33,6 +34,8 @@ class AgentTurnExecution:
     event: Event | None
     communication_result: object | None = None
     inspection_result: object | None = None
+    non_physical_reason: str | None = None
+    non_physical_source: object | None = None
 
 
 @dataclass
@@ -139,6 +142,22 @@ class AgentActionLoop:
             proposal = self.agent_turn.execute(
                 agent, cognition_context, decision, simulation_tick=simulation_tick
             )
+        if proposal.metadata.get("candidate_source") == _HOLD:
+            policy = getattr(decision, "candidate_policy", None)
+            if (type(policy) is not _ReactionChoice or self.write_fence is None
+                    or policy.hold_proposal is not proposal):
+                raise PermissionError("unbound non-physical choice")
+            source = self._verify_selection(proposal)
+            # Keep the signed history, never export a live Attempt conversion
+            # receipt to callers (including direct ActionPipeline callers).
+            del proposal._b3_source
+            with provider_call_scope(1):
+                self.safety_governance.require_action_allowed(
+                    safety_input_from_proposal(proposal, source="agent_action_loop")
+                )
+            reason = policy.consume(agent, self, proposal)
+            return AgentTurnExecution(proposal, None, None, None, non_physical_reason=reason,
+                                      non_physical_source=source)
         if proposal.metadata.get("candidate_source") == "npc_communication_v1":
             deliver = getattr(npc_dialogue_service, "deliver_selected", None)
             if not callable(deliver):
@@ -156,6 +175,15 @@ class AgentActionLoop:
             ),
         )
 
+    def _verify_selection(self, proposal):
+        from cognitive_world.cognition.action_expectation_source import require_current_selection
+        source = require_current_selection(proposal, issuer=self.action_resolution_flow.action_expectations)
+        if self.write_fence is not None:
+            self.write_fence.require_candidate_origin(proposal.runtime_write_permit)
+        if not isinstance(self.safety_governance, UniversalSafetyGovernance):
+            raise RuntimeError("AgentActionLoop has no valid safety governance")
+        return source
+
     def run_proposal_with_result(
         self,
         proposal: ActionProposal,
@@ -166,13 +194,10 @@ class AgentActionLoop:
         """Submit an already selected Agent proposal through the same guarded path."""
         if not isinstance(proposal, ActionProposal):
             raise TypeError("an AgentDecision-issued ActionProposal is required")
-        from cognitive_world.cognition.action_expectation_source import require_current_selection
-        require_current_selection(proposal, issuer=self.action_resolution_flow.action_expectations)
-        if self.write_fence is not None:
-            self.write_fence.require_candidate_origin(proposal.runtime_write_permit)
+        self._verify_selection(proposal)
+        if proposal.metadata.get("candidate_source") == _HOLD:
+            raise PermissionError("non-physical selections cannot enter the physical pipeline")
         with provider_call_scope(1):
-            if not isinstance(self.safety_governance, UniversalSafetyGovernance):
-                raise RuntimeError("AgentActionLoop has no valid safety governance")
             # Keep a boundary outside an injectable Pipeline subclass, whose
             # override may not call ActionPipeline.create_attempt().
             self.safety_governance.require_action_allowed(

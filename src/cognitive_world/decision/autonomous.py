@@ -9,7 +9,7 @@ data before it can reach the existing ActionProposal contract.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 import math
@@ -820,6 +820,76 @@ def parse_untrusted_candidates(
             strategy="language_model_candidate",
         ))
     return tuple(candidates)
+
+
+_HOLD = "bounded_reaction_hold"
+
+
+def _matches_opportunity(description, opportunity, fact):
+    """Only complete, affirmative self-directed goals. No duties from area names."""
+    text = description.strip().rstrip("。.!！").casefold()
+    target = opportunity.target_ref.casefold()
+    if opportunity.domain == "door_operation":
+        return (fact.predicate == "door_open" and fact.value == "False"
+                and text in {"打开门", "打开这扇门", "把这扇门打开", "开门",
+                             f"打开{target}", "open door", "open the door",
+                             f"open {target}"})
+    if opportunity.domain != "passage_traversal" or fact.predicate != "passage_destination":
+        return False
+    destination = fact.value.strip().casefold()
+    return bool(destination) and (
+        text in {"移动", "通过通道", "move", "go", "travel"}
+        or any(text == verb + destination for verb in (
+            "前往", "进入", "走向", "沿通道前往", "move to ", "go to ", "travel to ", "reach ",
+        ))
+    )
+
+
+def _reaction_candidates(situation):
+    # Keep target, state and both provenance references from the same L1 fact.
+    facts = {(f.predicate, f.subject_ref): f for f in situation.observed_facts
+             if f.fact_type == "environment_state" and f.percept_id and f.source_event_id}
+    choices = []
+    active = sorted((g for g in situation.goals if g.status == "active" and not g.blocked),
+                    key=lambda g: (-g.motivation_score, g.goal_id))
+    reason = "no_supported_goal"
+    for goal in active:
+        matches = []
+        for opportunity in situation.affordances:
+            predicate = "door_open" if opportunity.domain == "door_operation" else "passage_destination"
+            fact = facts.get((predicate, opportunity.target_ref))
+            if (fact and opportunity.source_refs == (fact.percept_id, fact.source_event_id)
+                    and _matches_opportunity(goal.description, opportunity, fact)):
+                matches.append(opportunity)
+        if len(matches) != 1:
+            if matches:
+                reason = "ambiguous_target"
+            elif reason != "ambiguous_target":
+                reason = "no_verified_match"
+            continue
+        item = matches[0]
+        door = item.domain == "door_operation"
+        choice = _candidate(
+            situation, index=len(choices), goal=goal,
+            intent="Open the observed door" if door else "Move through the observed passage",
+            target=item.target_ref, method=item.method_hint,
+            required_capabilities=item.required_capabilities, steps=(item.method_hint,),
+            preconditions=("Recheck current access and actor capability.",),
+            expected_result="The door opens." if door else "Reach the observed destination.",
+            uncertainties=("Current conditions require Resolution.",),
+            estimated_risk=0.2 if door else 0.1, commitment=0.55 if door else 0.5,
+            strategy="observed_affordance_goal_match",
+        )
+        choices.append(replace(choice, source_refs=item.source_refs))
+        if len(choices) == MAX_CANDIDATES - 1:
+            break
+    reason = "defer_available_action" if choices else reason
+    hold = _candidate(
+        situation, index=len(choices), goal=None, target=None, intent="Defer physical action",
+        method="End this turn without acting.", expected_result="No physical attempt.",
+        uncertainties=(reason,), estimated_risk=0.0, commitment=0.0, strategy=_HOLD,
+    )
+    return (*choices, hold)
 
 
 @dataclass(frozen=True)

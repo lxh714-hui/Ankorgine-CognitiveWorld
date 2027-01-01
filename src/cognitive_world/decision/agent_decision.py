@@ -21,7 +21,52 @@ from cognitive_world.decision.autonomous import (
     DeterministicActionEvaluationPolicy,
     DeterministicSituationAssessmentPolicy,
     ModelAssistedCandidatePolicy,
+    _reaction_candidates,
 )
+
+
+class _ReactionChoice:
+    """One call only. Never stored in the shared decision or its Proposal."""
+
+    def __init__(self, agent, binding, loop, observations):
+        self.agent, self.binding, self.loop = agent, binding, loop
+        permit = binding.permit
+        issuer = loop.action_resolution_flow.action_expectations
+        self.sources = frozenset(
+            (f"percept:{o.observation_id}", o.source_event_id)
+            for o in observations if o.observer_id == agent.agent_id and o.has_trusted_provenance()
+            and o.trusted_source_timeline_id() == issuer.history.timeline_id
+            and o.trusted_source_runtime_binding() == (permit.session_id, permit.restore_generation)
+        )
+        self.candidates = ()
+        self.bound = False
+        self.hold_proposal = None
+
+    def generate(self, situation):
+        if self.candidates or situation.owner_id != self.agent.agent_id:
+            raise PermissionError("reaction does not belong to this turn")
+        self.binding.check()
+        self.candidates = _reaction_candidates(replace(
+            situation, affordances=tuple(a for a in situation.affordances if a.source_refs in self.sources),
+        ))
+        return self.candidates
+
+    def bind(self, selected, proposal):
+        if self.bound or not any(selected is item for item in self.candidates):
+            raise PermissionError("reaction selection was substituted")
+        self.bound = True
+        if selected is self.candidates[-1]:
+            self.hold_proposal = proposal
+
+    def consume(self, agent, loop, proposal):
+        from cognitive_world.player.task_context import active_player_task
+        if (agent is not self.agent or loop is not self.loop or proposal is not self.hold_proposal
+                or active_player_task() is not self.binding or self.binding.fence is not loop.write_fence
+                or proposal.runtime_write_permit is not self.binding.permit):
+            raise PermissionError("missing current non-physical selection")
+        self.binding.check()
+        self.hold_proposal = None
+        return self.candidates[-1].uncertainties[0]
 
 
 @dataclass
@@ -359,7 +404,8 @@ class AgentDecision:
                 "candidate_id": selected.candidate_id,
                 "candidate_source": selected.strategy,
                 "generation_mode": generation_mode,
-                "status": "attempt_proposed",
+                "status": ("non_physical_choice" if type(candidate_policy) is _ReactionChoice
+                           and selected is candidate_policy.candidates[-1] else "attempt_proposed"),
                 # Bounded numeric/rule diagnostics for engineering reports;
                 # this is not passed through the Presentation contract.
                 **({"decision_trace": decision_trace} if selection_context is None else
@@ -371,4 +417,7 @@ class AgentDecision:
         )
         if selection_context is not None:
             proposal._selection_context = selection_context
-        return bind_selection(proposal, selection_tick, selected=selected)
+        proposal = bind_selection(proposal, selection_tick, selected=selected)
+        if type(candidate_policy) is _ReactionChoice:
+            candidate_policy.bind(selected, proposal)
+        return proposal

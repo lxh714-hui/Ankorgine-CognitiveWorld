@@ -447,6 +447,12 @@ P4.18 is **ACCEPT WITH EXPLICIT LIMITATIONS**. This supersedes the P4.18 plannin
 
 Production Relay remains `OPEN`. Application Exit remains `PENDING / UNRESOLVED` under the `UNCONDITIONAL` veto. P4.19 is `NOT STARTED`.
 
+## WP-04 — Bounded NPC choice milestone
+
+**ACCEPT WITH EXPLICIT LIMITATIONS** following independent WP04-F02 re-acceptance and Owner ratification. The WP-03 observer can associate supported Chinese goals with door opening or passage traversal and make a trusted choice to take no physical action. See the [acceptance record](REPOSITORY_STATUS.md#wp-04--final-independent-re-acceptance).
+
+D09 remains deferred. Default play frequency, relevance and player visibility still require experience validation. No action-rate target, additional NPCs, continuous advancement, new action domains or world resource changes are authorized by this acceptance.
+
 ## WP-03 — Desktop NPC reaction milestone
 
 **ACCEPT WITH EXPLICIT LIMITATIONS** after WP03-F01 independent re-acceptance. New and restored Gray Domain Beyond Sessions support one bounded observer turn following an eligible player action. Controlled outcomes verified both authorized delivery and private-result isolation. The default scenario also demonstrated a legal turn without a confirmed action.

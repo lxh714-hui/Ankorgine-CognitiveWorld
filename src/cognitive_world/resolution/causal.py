@@ -205,6 +205,14 @@ class ActionInterpreter:
         attempt_id: str | None = None,
     ) -> Attempt:
         params, target_refs, metadata, _ = _validated_proposal_parts(proposal, actor_id)
+        from cognitive_world.decision.autonomous import _HOLD
+
+        if metadata.get("candidate_source") == _HOLD:
+            # A valid B3 receipt authenticates the selection, not a physical action.
+            from cognitive_world.cognition.action_expectation_source import reference_for_proposal
+
+            reference_for_proposal(proposal)
+            raise PermissionError("non-physical selections cannot become attempts")
         if self.provider is not None:
             interpret = getattr(self.provider, "interpret_attempt", None)
             if not callable(interpret):

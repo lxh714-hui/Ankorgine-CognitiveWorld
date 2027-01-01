@@ -3062,3 +3062,297 @@ def test_wp03_f01_h_private_result_not_delivered(wp03_restored):
     owners, outputs, messages, receipts = _wp03_child(session, move=True)
     assert owners == {session.player_service._reaction_target[2].agent_id}
     assert not outputs and not messages and not receipts
+
+
+def _wp04_world(case):
+    """Only replace in-memory fixture templates. Use real default decision policies."""
+    from dataclasses import replace
+    from cognitive_world.content.models import MechanismTemplate
+
+    package = WorldPackageCatalog(PACKAGES).package("rain-harbor")
+    doors = {"C01", "C04", "C05", "C08", "D05", "E07"}
+    if case in doors | {"C02", "D02", "D03"}:
+        goal = "打开门" if case in doors else "前往未知区域" if case == "D02" else "通过通道"
+        characters = tuple(
+            replace(c, goal_descriptions=(goal,), physical_capabilities=(
+                ("locomotion",) if case == "C04" else c.physical_capabilities
+            )) if c.template_id == "observer" else c for c in package.proposal.characters
+        )
+        locations = list(package.proposal.locations)
+        if case in doors:
+            extra = MechanismTemplate("zz-door", "door", initially_locked=case == "D05")
+            locations[0] = replace(locations[0], mechanisms=locations[0].mechanisms + (extra,))
+        package = replace(package, proposal=replace(package.proposal, characters=characters,
+                                                    locations=tuple(locations)))
+    return start_new_world(package, trust=HmacPersistenceTrust(b"wp04-fixture" * 4),
+                           input_understanding_provider=CandidateInteractionInterpreter())
+
+
+def _wp04_capture(session, monkeypatch):
+    loop = session.runtime.agent_action_loop
+    execute = loop.run_turn_with_result
+    records = []
+
+    def capture(*args, **kwargs):
+        result = execute(*args, **kwargs)
+        records.append(result)
+        return result
+
+    monkeypatch.setattr(loop, "run_turn_with_result", capture)
+    return records
+
+
+def test_wp04_E02_restored(wp03_restored, monkeypatch):
+    session, old = wp03_restored
+    records = _wp04_capture(session, monkeypatch)
+    _wp03_action(session)
+    assert _wp03_turn(session).downstream_event is None
+    result, = records
+    assert result.non_physical_reason == "no_verified_match"
+    assert result.proposal.runtime_write_permit.session_id != old.session_id
+    issuer = session.runtime.event_processor.action_expectations
+    assert issuer.store_for(result.proposal.agent_id).get_memory(
+        result.non_physical_source.record_id
+    ).content == result.non_physical_source
+
+
+@pytest.mark.parametrize("case", ["C01", "C02", "C04", "C05", "C08", "D01", "D02", "D05",
+                                  "E01", "E03", "E07", "E08"])
+def test_wp04_product(case, monkeypatch):
+    from cognitive_world.cognition.action_expectation_source import proposal_trace
+    session = _wp04_world(case)
+    try:
+        records = _wp04_capture(session, monkeypatch)
+        runtime = session.runtime
+        context = runtime.context
+        policy = runtime.agent_decision.candidate_policy
+        if case == "C05":
+            from dataclasses import replace
+            from cognitive_world.resolution.causal import DoorCausalAssessmentPolicy
+            assess = DoorCausalAssessmentPolicy.assess
+            changes = []
+
+            def changed(self, attempt, current, **kwargs):
+                if attempt.agent_id.endswith(":agent:observer"):
+                    changes.append(attempt)
+                    current = replace(current, target=replace(current.target, is_open=True))
+                return assess(self, attempt, current, **kwargs)
+
+            monkeypatch.setattr(DoorCausalAssessmentPolicy, "assess", changed)
+        request, handle, parent = _wp03_action(session)
+        if case == "E03":
+            assert session.player_tasks.submit_input(request) is handle
+            session.player_tasks.completion(handle).result(timeout=5)
+        item = _wp03_turn(session)
+        result, = records
+        assert runtime.agent_decision.candidate_policy is policy
+        assert result.proposal.agent_id == item.effects[0].target.agent_id
+        if case in {"D01", "D02", "E01", "E03", "E08"}:
+            from cognitive_world.cognition.action_expectation_source import verify_source
+            verify_source(result.non_physical_source, runtime.event_processor.action_expectations.trust)
+            assert result.non_physical_source.proposal_id == result.proposal.proposal_id
+            assert result.non_physical_reason == "no_verified_match"
+            assert result.attempt is result.resolution is result.event is item.downstream_event is None
+            assert len(item.effects) == 1
+            facts, _ = session.player_tasks._by_handle[handle.value].provider_history.request_snapshot()
+            assert not any(f.stage == "npc_output" for f in facts)
+            assert not any("no_verified_match" in m.content or "Defer physical action" in m.content
+                           for m in session.output.messages_for(context.player_session.player_id))
+            return
+        assert result.non_physical_reason is None
+        assert proposal_trace(result.proposal)
+        assert result.attempt.target.endswith("/station-passage" if case == "C02" else "/zz-door")
+        assert result.attempt.action_proposal_id == result.proposal.proposal_id
+        if case == "C04":
+            assert result.resolution.outcome == "unresolved" and result.event is None
+            return
+        if case == "C05":
+            assert changes and all(a is result.attempt for a in changes)
+            assert not result.resolution.success
+            return
+        assert result.resolution.confirmed and result.resolution.success == (case != "D05")
+        child = item.downstream_event
+        assert child.id != parent.id and child.has_trusted_source("resolution")
+        assert child.metadata.get("action_expectation_id")
+        assert sum(e.id == child.id for e in context.event_history.get_events()) == 1
+        assert [e.stage for e in item.effects] == ["AGENT_TURN", "EVENT_DISPATCH"]
+        if case == "E07":
+            receipt, = [r for r in session.output.delivery_evidence()[0] if child.id in r.event_ids]
+            assert receipt.outcome == "ACCEPTED" and receipt.recipient_id == context.player_session.player_id
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("case", list("ABCDEH"), ids=lambda c: "F01-" + c)
+def test_wp04_f01_hold_conversion(case, request, monkeypatch):
+    """Intercept the live selection before the loop consumes its own receipt."""
+    from copy import copy
+    from cognitive_world.cognition.action_expectation_source import (
+        require_current_selection, verify_source,
+    )
+    from cognitive_world.resolution.causal import ActionInterpreter
+
+    restored = case == "B"
+    session = request.getfixturevalue("wp03_restored")[0] if restored else _wp04_world("E01")
+    try:
+        runtime = session.runtime
+        loop = runtime.agent_action_loop
+        issuer = runtime.event_processor.action_expectations
+        select = loop.agent_turn.execute
+        execute = loop.run_turn_with_result
+        interpret = ActionInterpreter.interpret
+        saved, results, conversions, unexpected = [], [], [], []
+
+        def expect_denied(submit, proposal, message=""):
+            # Report on the test thread. pytest.fail inside the worker can
+            # prevent the enclosing player task from publishing its result.
+            try:
+                attempt = submit(proposal)
+            except PermissionError as exc:
+                if message not in str(exc):
+                    unexpected.append(str(exc))
+            else:
+                unexpected.append(attempt)
+
+        def capture(*args, **kwargs):
+            proposal = select(*args, **kwargs)
+            saved.append(copy(proposal))
+            return proposal
+
+        def count(self, proposal, *args, **kwargs):
+            if proposal.agent_id.endswith(":agent:observer"):
+                conversions.append(proposal.proposal_id)
+            return interpret(self, proposal, *args, **kwargs)
+
+        def check(*args, **kwargs):
+            result = execute(*args, **kwargs)
+            live, = saved
+            assert live is not result.proposal
+            source = require_current_selection(live, issuer=issuer)
+            assert source is result.non_physical_source
+            assert result.attempt is result.resolution is result.event is None
+            submit = loop.action_pipeline.create_attempt
+            if case == "D":
+                expect_denied(loop.run_proposal_with_result, live, "physical pipeline")
+            if case == "H":
+                changed = copy(live)
+                changed.action_type = "Open"
+                expect_denied(submit, changed, "conflicting selected proposal")
+            for _ in range(2 if case == "C" else 1):
+                expect_denied(submit, live, "non-physical")
+            for detached in (result.proposal, copy(result.proposal)):
+                expect_denied(submit, detached)
+            if case == "E":
+                verify_source(source, issuer.trust)
+                assert issuer.store_for(live.agent_id).get_memory(source.record_id).content == source
+                assert source.proposal_id == live.proposal_id
+            results.append(result)
+            return result
+
+        monkeypatch.setattr(loop.agent_turn, "execute", capture)
+        monkeypatch.setattr(ActionInterpreter, "interpret", count)
+        monkeypatch.setattr(loop, "run_turn_with_result", check)
+        _wp03_action(session)
+        assert not unexpected
+        assert len(results) == 1
+        assert _wp03_turn(session).downstream_event is None
+        if case == "H":
+            runtime.freeze_writes()
+            runtime.unfreeze_writes()
+            with runtime.write_fence.operation(), pytest.raises(PermissionError, match="runtime operation"):
+                loop.action_pipeline.create_attempt(saved[0])
+        assert not conversions
+    finally:
+        if not restored:
+            session.close()
+
+
+@pytest.mark.parametrize("case", ["F", "G"], ids=["F01-F", "F01-G"])
+def test_wp04_f01_physical_compatibility(case, monkeypatch):
+    for world in (("C01", "C02") if case == "F" else ("C04",)):
+        session = _wp04_world(world)
+        try:
+            records = _wp04_capture(session, monkeypatch)
+            _wp03_action(session)
+            result, = records
+            item = _wp03_turn(session)
+            assert result.non_physical_reason is None
+            assert result.attempt.action_proposal_id == result.proposal.proposal_id
+            if case == "F":
+                assert result.resolution.confirmed and result.resolution.success
+                assert result.event.id == item.downstream_event.id
+                assert [e.stage for e in item.effects] == ["AGENT_TURN", "EVENT_DISPATCH"]
+            else:
+                assert result.resolution.outcome == "unresolved"
+                assert result.event is item.downstream_event is None
+        finally:
+            session.close()
+
+
+@pytest.mark.parametrize("case", list("ABCDE"), ids=[f"F02-{c}" for c in "ABCDE"])
+def test_wp04_f02_direct_interpreter(case, request, monkeypatch):
+    from copy import copy
+    from unittest.mock import Mock, patch
+    from cognitive_world.cognition.action_expectation_source import require_current_selection
+    from cognitive_world.resolution import causal
+
+    cold = case == "C"
+    session = request.getfixturevalue("wp03_restored")[0] if cold else _wp04_world("E01")
+    try:
+        loop = session.runtime.agent_action_loop
+        select = loop.agent_turn.execute
+        execute = loop.run_turn_with_result
+        saved, denied, effects = [], [], []
+        provider = Mock()
+        provider.interpret_attempt.return_value = None
+        interpreter = causal.ActionInterpreter(provider=provider if case == "E" else None)
+
+        def capture(*args, **kwargs):
+            proposal = select(*args, **kwargs)
+            saved.append(copy(proposal))
+            return proposal
+
+        def check(*args, **kwargs):
+            result = execute(*args, **kwargs)
+            live, = saved
+            issuer = session.runtime.event_processor.action_expectations
+            assert require_current_selection(live, issuer=issuer) is result.non_physical_source
+            detached = copy(result.proposal)
+            with patch.object(causal, "Attempt", wraps=causal.Attempt) as constructor:
+                for _ in range(2 if case == "D" else 1):
+                    for item in ((live,) if case == "A" else (detached,) if case == "B" else (live, detached)):
+                        try:
+                            interpreter.interpret(item, actor_id=item.agent_id)
+                        except PermissionError as exc:
+                            denied.append(str(exc))
+                effects.append(constructor.call_count)
+            return result
+
+        monkeypatch.setattr(loop.agent_turn, "execute", capture)
+        monkeypatch.setattr(loop, "run_turn_with_result", check)
+        _wp03_action(session)
+        expected = ["non-physical selections cannot become attempts", "v1 proposal has no authoritative B3 binding"]
+        assert effects == [0]
+        provider.interpret_attempt.assert_not_called()
+        assert denied == {"A": expected[:1], "B": expected[1:], "D": expected * 2}.get(case, expected)
+        assert _wp03_turn(session).downstream_event is None
+    finally:
+        if not cold:
+            session.close()
+
+
+def test_wp04_f02_f_physical_and_unresolved(monkeypatch):
+    for world in ("C01", "C02", "C04"):
+        session = _wp04_world(world)
+        try:
+            records = _wp04_capture(session, monkeypatch)
+            _wp03_action(session)
+            result, = records
+            assert result.attempt.action_proposal_id == result.proposal.proposal_id
+            if world == "C04":
+                assert result.resolution.outcome == "unresolved"
+                assert result.event is None
+            else:
+                assert result.resolution.success and result.event is not None
+        finally:
+            session.close()

@@ -1470,6 +1470,14 @@ The Application reads evidence reachable through existing component roots. The o
 
 [Independent re-acceptance and limits](REPOSITORY_STATUS.md#p418--final-independent-re-acceptance)
 
+## WP-04 — Goal-linked opportunities and trusted inaction
+
+For the WP-03 bounded observer turn in 《灰域之外》, Runtime installs a turn-local choice policy. It considers active, unblocked goals and the NPC's own trusted Observations from the same Timeline, Runtime Session and restore generation. Each physical candidate requires a unique matching opportunity for that goal. The target, state, percept and source Event must agree with the same observed environment fact.
+
+Supported Chinese phrases include “打开门” for an observed closed door and “通过通道” or “前往” plus the observed destination for passage traversal. “维护观测区” alone specifies neither operation. No verified match or an ambiguous target cannot justify guessing. The NPC may also defer an available action.
+
+A trusted hold binds the exact selection to this turn and passes B3 and safety checks. Consumption ends the turn without an Attempt, Resolution or Event. A physical attempt can still yield `unresolved`. Confirmed effects and player delivery retain the WP-03 EventProcessor, authorized Observation and Presentation boundaries.
+
 ## WP-03 — One bounded NPC turn
 
 In Gray Domain Beyond (`rain-harbor`), both new and restored desktop Sessions bind the non-player `observer` separately from the controlled `traveler`. A fresh formal player dispatch must return with a matching canonical Resolution Event, complete processing and a trusted Observation for that NPC from the original Event, Timeline, Runtime Session and generation. The service admits at most one reaction per Timeline and Event in its lifetime.

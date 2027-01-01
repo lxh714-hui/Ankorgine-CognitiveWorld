@@ -1,3 +1,5 @@
+import pytest
+
 from cognitive_world.agent import (
     AgentActionLoop,
     Character,
@@ -93,3 +95,96 @@ def test_loop_does_not_update_world_state_or_event_history():
 
     assert (world_state.entities, world_state.facts) == before_world
     assert event_history.get_events() == before_events
+
+
+@pytest.mark.parametrize("case", ["C03", "D03", "D04", "D06", "D07", "D08"])
+def test_wp04_loop_boundaries(case, monkeypatch):
+    from copy import copy
+    from dataclasses import replace
+    from test_anchor_new_world_host import _wp04_world, _wp04_capture, _wp03_action
+    from cognitive_world.decision.autonomous import _HOLD, _candidate
+    from cognitive_world.decision.evidence_review import EvidenceAwareEvaluationPolicy
+
+    session = _wp04_world(case)
+    try:
+        records = _wp04_capture(session, monkeypatch)
+        runtime = session.runtime
+        loop = runtime.agent_action_loop
+        error = RuntimeError("decision failed")
+        calls = []
+
+        class Custom:
+            def generate(self, situation):
+                if case == "D08":
+                    raise error
+                return (_candidate(
+                    situation, index=0, goal=situation.goals[0], intent="Wait",
+                    target="object:missing" if case == "C03" else None, method="wait",
+                    expected_result="unknown", strategy="deterministic_goal_fallback",
+                ),)
+
+        if case in ("C03", "D04", "D07", "D08"):
+            runtime.agent_decision.candidate_policy = Custom()
+        if case == "D03":
+            evaluate = EvidenceAwareEvaluationPolicy.evaluate_with_audit
+
+            def prefer_hold(self, situation, candidates):
+                scored, audit = evaluate(self, situation, candidates)
+                assert len(candidates) == 2 and candidates[0].target and candidates[-1].strategy == _HOLD
+                # The real review re-sums factors, so control the input factor as well.
+                return tuple(replace(e, score=float(i), factors=(("base", float(i)),))
+                             for i, e in enumerate(scored)), audit
+
+            monkeypatch.setattr(EvidenceAwareEvaluationPolicy, "evaluate_with_audit", prefer_hold)
+
+        submit = loop.action_pipeline.create_attempt
+
+        def counted(*args, **kwargs):
+            calls.append(args[0])
+            return submit(*args, **kwargs)
+
+        monkeypatch.setattr(loop.action_pipeline, "create_attempt", counted)
+        checks = []
+        if case == "D06":
+            from cognitive_world.decision.agent_decision import _ReactionChoice
+            consume = _ReactionChoice.consume
+
+            def check(self, agent, original, proposal):
+                with pytest.raises(PermissionError):
+                    consume(self, agent, original, copy(proposal))
+                with pytest.raises(PermissionError):
+                    self.bind(copy(self.candidates[-1]), proposal)
+                reason = consume(self, agent, original, proposal)
+                with pytest.raises(PermissionError):
+                    consume(self, agent, original, proposal)
+                with pytest.raises(PermissionError):
+                    original.run_proposal_with_result(proposal)
+                with pytest.raises(PermissionError):
+                    submit(copy(proposal))
+                with pytest.raises(PermissionError):
+                    self.bind(self.candidates[-1], proposal)
+                checks.append(True)
+                return reason
+
+            monkeypatch.setattr(_ReactionChoice, "consume", check)
+
+        _wp03_action(session)
+        if case == "D08":
+            batch, = runtime.context.agent_scheduler.responsibility_evidence().batches
+            assert batch.items[0].effects[0].failure.error is error
+            assert not calls and not records
+            return
+        result, = records
+        if case in ("D03", "D06"):
+            assert not calls and result.attempt is None and result.event is None
+            assert result.non_physical_reason == (
+                "defer_available_action" if case == "D03" else "no_verified_match"
+            )
+            if case == "D06":
+                assert checks == [True]
+            return
+        assert calls == [result.proposal] and result.non_physical_reason is None
+        assert result.resolution.outcome == "unresolved" and result.event is None
+        assert result.attempt.target == ("object:missing" if case == "C03" else None)
+    finally:
+        session.close()

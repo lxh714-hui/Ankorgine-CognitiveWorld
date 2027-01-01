@@ -481,6 +481,12 @@ Never solve a temporary problem by damaging the permanent architecture.
 - Revalidate affected observations. Mark drift `STALE`, preserve `CONFLICT` alongside drift reasons and withdraw unsupported positive blocking findings. Late evidence updates only the matching obligation.
 - Diagnostics must never revive expired grants, take over work, trigger Close, retry, replay, recovery or relay sealing, or authorize release or exit.
 
+### WP-04 non-physical selection safeguards
+
+- Restrict goal matching to the bounded NPC turn. Never infer a command from a general duty or use another actor's knowledge. Recheck physical feasibility in Resolution.
+- WP04-F01 guards `ActionPipeline.create_attempt()`. WP04-F02 guards direct `ActionInterpreter.interpret()` before Provider admission, invocation and Attempt construction. Preserve B3 validation at both boundaries. A valid selection receipt grants no physical authority for a hold, and a missing v1 binding must still fail.
+- Exercise copies made before and after consumption, retained copies submitted again, and both new and cold-restored Sessions. Require zero Provider calls and zero Attempt constructions for holds. Keep positive door and passage controls and a genuine physical `unresolved` case.
+
 ### WP-03 bounded reaction safeguards
 
 - Require the original task, formal parent Event and NPC-owned Observation to agree. Exclude the player. Repeated requests, display retries and historical reads grant no additional turn. Preserve queued work, the current tick, original permit and B3 checks.

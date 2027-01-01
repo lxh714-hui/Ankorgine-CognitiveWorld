@@ -747,6 +747,12 @@ class SimulationRuntime:
                     # Bind evidence access to this owner and tick, never to the
                     # shared AgentDecision retained across different Agents.
                     from cognitive_world.decision.agent_decision import AgentDecision
+                    bounded_default = (
+                        reaction is not None and type(turn_decision) is AgentDecision
+                        and self.npc_communication_provider is None
+                        and agent_id.startswith("rain-harbor:") and agent_id.endswith(":agent:observer")
+                        and not turn_decision.has_custom_autonomous_policies()
+                    )
                     if type(turn_decision) is AgentDecision:
                         from cognitive_world.decision.evidence_review import (
                             DeterministicLocalEvidenceReviewProvider,
@@ -838,6 +844,12 @@ class SimulationRuntime:
                             run_options["npc_dialogue_service"] = self.npc_dialogue_service
                         if reaction is not None:
                             reaction[2].check()
+                            if (bounded_default and type(self.agent_action_loop) is AgentActionLoop
+                                    and self.agent_action_loop.inspection_service is None):
+                                from cognitive_world.decision.agent_decision import _ReactionChoice
+                                turn_decision = replace(turn_decision, candidate_policy=_ReactionChoice(
+                                    agent, reaction[2], self.agent_action_loop, observations,
+                                ))
                         with agent_batch.effect(occurrence_index, "AGENT_TURN", agent):
                             execution = run_result(
                                 agent, cognition_context, turn_decision, **run_options
@@ -868,6 +880,7 @@ class SimulationRuntime:
                     scheduler_findings = ()
                     scheduler_failure_type = None
                     if (execution is not None and execution.proposal is not None
+                            and getattr(execution, "non_physical_reason", None) is None
                             and communication is None):
                         try:
                             scheduler_findings = self.conflict_opportunity_scheduler.current_for(
@@ -876,6 +889,7 @@ class SimulationRuntime:
                         except (AttributeError, TypeError, ValueError) as error:
                             scheduler_failure_type = type(error).__name__
                     if (execution is not None and execution.proposal is not None
+                            and getattr(execution, "non_physical_reason", None) is None
                             and communication is None):
                         try:
                             from cognitive_world.decision.event_tree import (

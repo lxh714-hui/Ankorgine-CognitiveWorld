@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from cognitive_world.decision.action_proposal import ActionProposal
 from cognitive_world.decision.attempt import Attempt
+from cognitive_world.decision.autonomous import _HOLD
 from cognitive_world.safety.governance import (
     UniversalSafetyGovernance,
     safety_input_from_proposal,
@@ -32,6 +33,12 @@ class ActionPipeline:
         """Convert a proposal to an Attempt while preserving its source reference."""
         if not isinstance(action_proposal, ActionProposal):
             raise TypeError("action_proposal must be an ActionProposal")
+        if action_proposal.metadata.get("candidate_source") == _HOLD:
+            # A copy made before consumption can still carry a valid B3 receipt.
+            # Verify its origin, but never interpret a hold as a physical Attempt.
+            from cognitive_world.cognition.action_expectation_source import reference_for_proposal
+            reference_for_proposal(action_proposal)
+            raise PermissionError("non-physical selections cannot enter the physical pipeline")
         try:
             safety_governance = self.safety_governance
         except AttributeError as exc:

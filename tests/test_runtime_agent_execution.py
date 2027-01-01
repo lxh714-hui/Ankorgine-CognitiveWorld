@@ -1,3 +1,5 @@
+import pytest
+
 from cognitive_world.agent import (
     AgentActionLoop,
     AgentRegistry,
@@ -237,3 +239,59 @@ def test_without_action_loop_existing_runtime_behavior_and_agent_queue_remain():
 
     assert runtime.step() == ()
     assert context.agent_scheduler.get_due_agents(1) == ("agent_001",)
+
+
+@pytest.mark.parametrize("case", ["C06", "C07", "E04", "E05", "E06"])
+def test_wp04_runtime_boundaries(case, monkeypatch):
+    from test_anchor_new_world_host import _wp04_world, _wp03_action, _wp03_turn
+
+    session = _wp04_world("C01")
+    try:
+        runtime = session.runtime
+        loop = runtime.agent_action_loop
+        context = runtime.context
+        player = context.player_session.controlled_agent_id
+        scheduler = context.agent_scheduler
+        tick = context.clock.current_time
+        if case == "E04":
+            session.player_service._reaction_target = (
+                runtime, context.player_session, context.agent_registry.get(player),
+            )
+        if case == "E05":
+            scheduler.schedule_agent(player, tick)
+            scheduler.schedule_agent(session.player_service._reaction_target[2].agent_id, tick + 1)
+        queued = scheduler.responsibility_evidence().queued
+        events = context.scheduler.responsibility_evidence()
+        proposals = []
+        execute = loop.agent_turn.execute
+
+        def after_selection(*args, **kwargs):
+            proposal = execute(*args, **kwargs)
+            proposals.append(proposal)
+            if case == "C06":
+                runtime.freeze_writes()
+            if case == "C07":
+                monkeypatch.setattr(loop.action_resolution_flow, "action_expectations", None)
+            return proposal
+
+        monkeypatch.setattr(loop.agent_turn, "execute", after_selection)
+        _wp03_action(session)
+        evidence = scheduler.responsibility_evidence()
+        assert evidence.queued == queued and context.scheduler.responsibility_evidence() == events
+        assert context.clock.current_time == tick
+        if case == "E04":
+            assert not evidence.batches and not proposals
+            return
+        proposal, = proposals
+        assert proposal.agent_id != player
+        if case in ("C06", "C07"):
+            batch, = evidence.batches
+            item, = batch.items
+            effect, = item.effects
+            assert effect.failure is not None and item.downstream_event is None
+        else:
+            assert _wp03_turn(session).downstream_event is not None
+    finally:
+        if session.runtime.write_fence.frozen:
+            session.runtime.unfreeze_writes()
+        session.close()
