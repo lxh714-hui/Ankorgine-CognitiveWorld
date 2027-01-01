@@ -64,6 +64,8 @@ Simulation LOD 调整模拟与有界机制计算精度；Perception LOD 调整�
 
 V1 已批准采用 Checkpoint-based recovery，不提供 Per-operation durability 保证。K2/K3/K4 的提交与恢复协作遵循 [L3 三种提交、UNKNOWN 与恢复资格](META_CONTRACTS.md#commit-knowledge-and-recovery-semantics)及 [L2 Runtime／checkpoint 边界](ARCHITECTURE.md#runtime-and-checkpoint-commit-boundaries)。Graph 的处理状态、动作结果及提交知识由 [L4 节点生命周期](architecture/EXECUTION.md#node-and-execution-lifecycle)分别定义；本索引不关闭各领域恢复门禁。
 
+相关性与资源消费统一引用 [L3 三概念及来源／消费者权限](META_CONTRACTS.md#relevance-and-resource-authority)和 [P5 传递限制](META_CONTRACTS.md#mnu-v1-transitive-restrictions)；适用边界分别见 [Simulation 工作需求](architecture/WORLD_SIMULATION.md#significance-and-simulation-workload)、[owner 认知](architecture/COGNITION.md#relevance-and-owner-cognition)与 [Runtime 局部预算](ARCHITECTURE.md#relevance-and-runtime-budget-boundaries)。这些引用不增加模块、接口权限或施工授权；既有领域实施门禁继续有效。
+
 ## 4. 信息域与共享生命周期
 
 | 信息域转换 | 必要权威及证据 |
@@ -82,6 +84,8 @@ Admission 只授予其精确对象、操作和代次范围内的资格。Accepta
 创建失败、Future 完成或异常被读取均不释放责任。Cleanup 须有当前 owner，并与创建及激活建立共同排他顺序；清理失败保留责任与证据。Runtime.stop 不证明终结。Failure Aggregate 仅保存诊断，不取得清理权。recovery-required 阻止未经恢复证明的继续发布，不暗示回滚或自动重试。历史恢复与现场资格重新建立分别验证。
 
 Path A 是正常退出路线。未终结或未正式转移的 Attempt 存在时，外部 Root 继续持有 Gateway，必要 Qt 派发持续可用；停止准入后异步排空，不持有 worker 所需锁等待。直接 exit 等入口须服从统一受支持退出合同，aboutToQuit 不能替代排空协议。超时不授权释放，强制进程终止超出正常退出保证。缺少精确退出、Acceptance 或 Cleanup 领域合同的纵切须停在相应施工门禁。
+
+V2.1.1 责任规范已于 2026-11-20 获人工批准（HUMAN APPROVED — NORMATIVE BASELINE）；唯一正文为 [L2 K3/K4/K7、N1/N2 及分层释放](ARCHITECTURE.md#v211-responsibility-normative-baseline)。R04 采用 Session-scoped Business Acceptance Authority，由既有合法 Session 治理授权来源指定；每项残留义务的持续承担者与 Evidence Custodian 分别证明。Session 物理释放不等于业务 Responsibility Released，R04 接纳不自动终结 Gateway 的 R02 外层义务，真实 Owner 变更仍遵守 C03。本索引不复制规范、不增加全局角色，不改变 B0–B9 依赖或 L3/SA-U1–U3 门禁；实现仍为 IMPLEMENTATION NOT VERIFIED，后续源码实施需独立授权。
 
 ## 5. 全局接口索引
 
@@ -108,6 +112,8 @@ Path A 是正常退出路线。未终结或未正式转移的 Attempt 存在时�
 | IC-15 | K3 → K4 | checkpoint/重建依赖 → 验证快照或 staged Runtime | 隔离重建、可信来源及发布重验；旧资格不复活 | [持久化](architecture/PERSISTENCE.md)、[数据](DATA_CONTRACTS.md) |
 | IC-16 | X2/M4 调用 X1 安全边界；X2 调用 Presentation；各提供方返回调用方 | 输入安全检查 → 安全判断；获准材料及文案候选的展示处理 → 经验证的展示结果 | 安全判断不替代 audience、来源、事实及披露验证；Presentation 依专门合同编排检查并返回获准结果，X2 再经受控输出边界交付玩家/CWUI；最终交付单独标识，不属于验证调用；拒绝不制造世界后果 | [安全](architecture/SAFETY_AND_NORMS.md)、[展示](architecture/INTERACTION_AND_PRESENTATION.md) |
 | IC-17 | K3/各模块 → X4 | 工作与精度需求 → 调度/预算信号 | 时间、执行、ack 分离；失败重试须有领域许可 | [模拟](architecture/WORLD_SIMULATION.md)、[Runtime](ARCHITECTURE.md) |
+
+NPC 决策采用 [L2 多候选决策职责](ARCHITECTURE.md#candidate-based-npc-decision-responsibilities-approved-architecture)：owner-scoped context → 可选 LLM 多样候选／确定性基线 → 验证与硬约束 → 主观偏好与个体化裁定 → 选择或弃权 → ActionProposal。World Resolution 决定实际结果，后续认知更新仅使用获准消费的经验。主动回忆沿既有 L5／MemoryQuery 路径且保持预算；语义多样性、完整硬软分离及回忆后重评属于批准方向，不表示全面实现。
 
 ## 6. 系统流与权威方向
 

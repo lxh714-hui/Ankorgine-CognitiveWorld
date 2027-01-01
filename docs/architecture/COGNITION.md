@@ -281,6 +281,19 @@ Cognitive LOD does not add or redefine cognition layers: L1 Perception, L2 Worki
 <!-- phase3c-end:C-35-388-394 -->
 
 
+<a id="relevance-and-owner-cognition"></a>
+## Relevance and owner cognition boundaries
+
+The approved [L3 relevance contract](../META_CONTRACTS.md#relevance-and-resource-authority) is the sole shared definition of the three concepts; this section governs their cognition-facing use. The following application boundary does not install an evaluator, adapter or allocation service, and does not alter the migrated L1–L5 cognition or Store contracts.
+
+Objective Relevance remains within its separately authorized system-side purpose. It cannot be inserted into NPC prompts, DecisionContext metadata or private cognition merely by attaching an owner, freezing the result or replacing text with a score. World-derived information needs its separately authorized information path and applicable consumption before it can support the subject's knowledge. An admitted system projection is not a general permission to inspect other owners' Goals, Beliefs or Memory.
+
+Cognitive Relevance may use the owner's applicable consumed Observation/Percept evidence, linked Goal/Belief/SelfModel/Memory and legitimate current task. These sources retain their epistemic differences: a Belief or Memory is not world truth, a SelfModel capability is not objective ability, and none is an action grant. Existing CognitionContext checks and immutable DecisionContext snapshots remain necessary boundaries, not proof that an arbitrary added field is authorized. The assessment may support a bounded computation demand; a separately approved allocator must decide any actual allocation within existing hard limits. Demand, cognitive processing, governed updates, autonomous choice and formal execution must not be collapsed into one operation.
+
+Player and NPC relevance can share semantic principles while using distinct identity/source adapters and output permissions. A controlled Actor does not give the system a complete model of the human player's knowledge or intentions. Player interpretation and private NPC cognition remain separate; internal assessments, hidden-event existence and allocation diagnostics gain no Presentation permission. Higher effort/fidelity does not grant observation or disclosure rights. The [P5 restriction](../META_CONTRACTS.md#mnu-v1-transitive-restrictions) survives relevance conversion, prompts, caches and all downstream resource-demand paths.
+
+Implementation gates remain the exact evaluator/input set, allocator ownership, independent-evidence/mixed-source proof, side-channel acceptance and mitigation, cache/version invalidation, fairness/minimum service and LOD stability. Subject changes, newly consumed information and task/source revisions require the relevant assessment to be revalidated; they do not automatically modify Goal/Belief or allocate resources. Timeline/Runtime changes and checkpoint recovery require current qualification, not reuse of old grants. Exact cache/persistence representations remain unapproved domain work under the [V1 checkpoint contract](../META_CONTRACTS.md#commit-knowledge-and-recovery-semantics).
+
 ### ID 36 — Cognition Update Validation Layer
 
 <a id="arch-source-36"></a>

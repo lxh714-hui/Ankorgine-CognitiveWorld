@@ -169,6 +169,38 @@ These are approved development and acceptance priorities, not implementation aut
 
 Contact: ankorgine@outlook.com
 
+<a id="relevance-and-resource-authority"></a>
+## Relevance and resource authority
+
+**Approved P1–P5 semantic contract; no production evaluator or resource allocator is installed by this text.** This is the shared authority for the three concepts and their source/consumer restrictions. [Simulation and MNU](architecture/WORLD_SIMULATION.md#significance-and-simulation-workload), [owner cognition](architecture/COGNITION.md#relevance-and-owner-cognition) and [Runtime](ARCHITECTURE.md#relevance-and-runtime-budget-boundaries) define their applicable consumption boundaries without creating competing definitions. MIU/MAU/MNU, the three LOD axes and existing canonical Stores retain their identities and authority.
+
+### Three concepts and separate permissions
+
+| Concept | Meaning and permitted role | Authority boundary |
+|---|---|---|
+| World Significance | Significance of an event or situation to overall world evolution; may supply evidence for Simulation workload requirements | Derived analysis does not establish a fact, actual precision, allocation, physical outcome or execution permission. Confirmed effects and conditional forecasts remain distinct; player observation/participation is not a prerequisite for world significance |
+| Objective Relevance | Objectively verifiable relationship between a subject and an event, derived from authorized world-state evidence | Restricted system-side derived analysis requires an independently authorized purpose and evidence scope. It is not an unrestricted WorldState inspection interface and cannot directly enter NPC DecisionContext/prompts, create knowledge or modify Belief/Goal/SelfModel. Applicable Observation, information authorization and consumption paths remain mandatory |
+| Cognitive Relevance | Relationship between an event and the subject's legitimately available and consumed information, Goals, Beliefs, Memories and tasks, under their respective contracts | Owner-specific inputs remain private and epistemically distinguished. It may support cognitive resource demand, not approve allocation, grant information access, change Goals or authorize actions. Player/NPC semantics may be shared without sharing their source, ownership or Presentation permissions |
+
+Do not merge these concepts into one score, state authority or permission. Objective capability, the subject's self-assessment and action authorization are different. A source signature, canonical state reference or valid provenance does not itself authorize a consumer. Each consumer must establish its own purpose, permitted input scope and allowed effect; neither system-side location nor a read-only function grants universal access. No new information path is authorized here.
+
+Keep relevance evaluation, demand assessment, resource allocation, cognition processing, subject decision and formal execution separate. A demand cannot approve itself; allocated computation cannot acquire hidden information or become a Runtime/source/action permit. Higher Perception fidelity cannot expand disclosure. Simulation, Perception and Cognition retain separate policies, results and validation even if a future approved budget envelope accounts for shared cost. World Significance cannot remove necessary consequences, and low relevance cannot suspend required world evolution merely because a player is not observing. Unknown inputs remain unknown, not zero importance or invented facts.
+
+<a id="mnu-v1-transitive-restrictions"></a>
+### MNU V1 restrictions survive derivation
+
+MNU V1 signals MUST NOT directly or indirectly influence Simulation resource budgets, Cognition resource budgets, Event scheduling, exploration budgets or subject wake-up frequency. All existing MNU V1 prohibitions remain in force, including candidate scores/ordering, Goal priority, candidate creation, action grants and direct world mutation. Renaming, normalization, aggregation, summarization, scoring, caching, projection, conversion into World Significance or either Relevance concept, and passage through another module create no additional authority. Downstream consumers must enforce the original applicable restrictions, not only the immediate input's label. Permission laundering through derived outputs is prohibited.
+
+The same rule covers control dependencies: analysis triggering, selection of what is analyzed, candidate inclusion and reevaluation frequency must not obtain one of those prohibited effects through an intermediate result. Omitting signal text, an MNU label or sensitive identifiers does not by itself establish either permission or protection against timing, budget, prompt, presentation or behavior side channels. Unapproved influence must not be enabled while those consumer checks remain unclosed.
+
+**Independent evidence:** an event is not permanently excluded from legitimate analysis because MNU previously mentioned it. Independently authorized formal world evidence may support a separate analysis when the consumer establishes an independent authorized purpose and evidence basis for that use. Merely stripping the MNU label, copying its Event references or extracting a subset of its output does not prove independence, including independence of the triggering/selection path where it produces a prohibited effect. Mixed-source derivations cannot be used to obtain prohibited influence unless the applicable consumer contract establishes the independently permitted basis. The exact representation and validation of that basis remain a domain gate; this requirement introduces no universal taint framework, new data model or global registry. Any extension of MNU V1 permissions requires a separate contract decision.
+
+### Domain gates, validity and recovery
+
+The following remain **UNRESOLVED implementation gates**, not implied APIs or algorithm choices: the Objective Relevance evaluator and exact authorized inputs; the unique actual-allocation owner; independent-evidence/mixed-source representation; side-channel acceptance criteria and mitigation; cache structure/invalidation implementation; fairness/anti-starvation/minimum-service algorithms; escalation/de-escalation thresholds and stabilization. Domain contracts must close the relevant gates before enabling consumption. This section does not designate a new Manager or Scheduler.
+
+Any supported reuse must preserve exact subject and event/task identity, source scope and versions, applicable policy, Timeline and Runtime session/generation validity. Owner-state and world-state changes require their own dependency revalidation, not an assumption that equal scores remain current. A cache or restored record cannot shed P5 restrictions. Exact cache encoding, discard/recompute behavior and persistence inclusion remain domain decisions under the [approved V1 checkpoint policy](#commit-knowledge-and-recovery-semantics). Recovery does not revive old grants or make an uncertain prior operation safe to replay; no per-operation durability, WAL or cross-Store transaction follows from relevance processing.
+
 <a id="commit-knowledge-and-recovery-semantics"></a>
 ## Shared commit knowledge and recovery semantics
 
