@@ -3571,3 +3571,175 @@ def test_wp05_bounded_product(wp05_live, case, monkeypatch):
     else:
         assert context.event_history.get_processing_status(child.id).name == "COMPLETE"
         assert session.runtime.event_processor.action_expectations.context is context
+
+
+# Session Authority integration: retain real Host entry points and admission.
+@pytest.fixture
+def host_session_entry(tmp_path):
+    package = WorldPackageCatalog(PACKAGES).package("clockwork-library")
+    trust = HmacPersistenceTrust(b"session-host-integration-key" * 4)
+    manager = SaveManager(tmp_path / "session-host", trust=trust,
+                          codec=scenario_snapshot_codec())
+    old = start_new_world(package, trust=trust)
+    try:
+        saved = manager.create_manual_save(runtime=old.runtime,
+            cognition=old.cognition, memory_store=old.memory_store,
+            agent_contexts=old.agent_contexts)
+        old_binding = old.runtime.context.player_session
+        old.runtime.invalidate_player_session(reason="leave_world")
+    finally:
+        old.close()
+    def enter(entry, selected_package=None):
+        selected_package = selected_package or package
+        if entry == "new":
+            return start_new_world(selected_package, trust=trust)
+        return resume_saved_world(selected_package, manager=manager,
+            save_id=saved.save_id, timeline_id=saved.timeline_id, trust=trust)
+    return enter, package, manager, saved, old.runtime, old_binding
+
+
+def _assert_host_session_authority(session, admissions):
+    from cognitive_world.content.runtime import ScenarioRuntimeState
+    from cognitive_world.runtime.context import PlayerSessionBinding
+    runtime = session.runtime
+    canonical, valid, suspended, pending = runtime.session_authority_snapshot()
+    assert type(canonical) is PlayerSessionBinding
+    assert canonical is runtime.context.player_session
+    assert valid and suspended == frozenset() and not pending
+    assert runtime._session_initialization == "complete"
+    assert runtime._session_fence is runtime.write_fence
+    assert runtime.write_fence._session_runtime is runtime
+    assert runtime.event_processor.write_fence is runtime.write_fence
+    assert runtime.agent_action_loop.write_fence is runtime.write_fence
+    admission, target = admissions[0]
+    assert target is runtime
+    assert admission._runtime is runtime and admission._context is runtime.context
+    assert admission._fence is runtime.write_fence
+    assert admission._binding is canonical and admission._registry is runtime.context.agent_registry
+    assert admission._used
+    state, = (value for value in runtime.context.world_state.facts.values()
+              if type(value) is ScenarioRuntimeState)
+    prefix = f"{state.world_id}:{state.instance_id}"
+    assert canonical.controlled_agent_id == f"{prefix}:agent:{session.package.player_character_key}"
+    actor = runtime.context.agent_registry.get(canonical.controlled_agent_id)
+    assert actor.character_id == f"{prefix}:character:{session.package.player_character_key}"
+    assert runtime.context.world_state.entities[actor.agent_id].id == actor.agent_id
+    assert runtime.cognition_context_provider(actor).owner_id == actor.agent_id
+    with runtime.write_fence.operation(), runtime.player_session_commit_scope(canonical, actor.agent_id):
+        pass
+
+
+@pytest.mark.parametrize("entry", ["new", "cold"])
+def test_host_entry_establishes_exact_session_authority(monkeypatch, host_session_entry, entry):
+    from cognitive_world.runtime.context import _PlayerSessionAdmission
+    enter, _, manager, saved, old, old_binding = host_session_entry
+    records = []
+    consume = _PlayerSessionAdmission._consume
+    def observe(admission, runtime):
+        records.append((admission, runtime))
+        return consume(admission, runtime)
+    monkeypatch.setattr(_PlayerSessionAdmission, "_consume", observe)
+    session = enter(entry)
+    try:
+        assert len(records) == 1
+        _assert_host_session_authority(session, records)
+        if entry == "cold":
+            verified = manager.load_verified(saved.save_id, timeline_id=saved.timeline_id)
+            roster = {item.agent_id: item.character_id for item in verified.expected_agents}
+            actor_id = session.runtime.context.player_session.controlled_agent_id
+            assert session.runtime.context.agent_registry.get(actor_id).character_id == roster[actor_id]
+        assert session.runtime is not old
+        assert session.runtime.context.player_session is not old_binding
+        assert session.runtime.context.player_session.session_id != old_binding.session_id
+        assert session.runtime.write_fence is not old.write_fence
+        assert old.session_authority_snapshot()[1:] == (False, frozenset({old_binding.controlled_agent_id}), False)
+        with pytest.raises(PermissionError):
+            with old.write_fence.operation(), old.player_session_commit_scope(old_binding, old_binding.controlled_agent_id):
+                pytest.fail("old qualification revived")
+    finally:
+        session.close()
+
+
+class _HostInitializationInterrupt(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("entry", ["new", "cold"])
+@pytest.mark.parametrize("boundary", ["initialize", "admission"])
+@pytest.mark.parametrize("error_type", [ValueError, _HostInitializationInterrupt])
+def test_host_entry_failure_never_publishes_session(monkeypatch, host_session_entry, entry, boundary, error_type):
+    from cognitive_world.runtime.context import _PlayerSessionAdmission
+    from cognitive_world.runtime.runtime import SimulationRuntime
+    from cognitive_world.runtime.cold_restore import ColdRuntimePublisher
+    enter, _, manager, saved, old, _ = host_session_entry
+    old_state = (old.session_authority_snapshot(), old.write_fence.restore_generation,
+                 old.write_fence.frozen, old.running)
+    before_save = manager.load_verified(saved.save_id, timeline_id=saved.timeline_id).world_checkpoint
+    records, publications = [], []
+    consume = _PlayerSessionAdmission._consume
+    activate = ColdRuntimePublisher.activate
+    original = error_type("host initialization failure")
+    def observe_publish(publisher, stage):
+        publications.append(stage.runtime)
+        return activate(publisher, stage)
+    monkeypatch.setattr(ColdRuntimePublisher, "activate", observe_publish)
+    def observe(admission, runtime):
+        records.append((admission, runtime))
+        if boundary == "admission":
+            runtime.write_fence.freeze_and_advance()
+        return consume(admission, runtime)
+    monkeypatch.setattr(_PlayerSessionAdmission, "_consume", observe)
+    if boundary == "initialize":
+        def fail(runtime):
+            assert not runtime.session_authority_snapshot()[1]
+            raise original
+        monkeypatch.setattr(SimulationRuntime, "_initialize_runtime", fail)
+    expected = error_type if boundary == "initialize" else PermissionError
+    with pytest.raises(expected) as caught:
+        enter(entry)
+    if boundary == "initialize":
+        assert caught.value is original
+    admission, failed = records[0]
+    assert len(records) == 1 and admission._used
+    assert failed._session_initialization == "failed"
+    assert not failed.session_authority_snapshot()[1] and not failed.running
+    assert failed.write_fence._session_runtime is (failed if boundary == "initialize" else None)
+    assert publications == []
+    with pytest.raises(PermissionError):
+        consume(admission, failed)
+    with pytest.raises(PermissionError):
+        failed.__post_init__(admission)
+    with pytest.raises(PermissionError):
+        with failed.write_fence.operation(), failed.player_session_commit_scope(
+                failed.context.player_session, failed.context.player_session.controlled_agent_id):
+            pytest.fail("failed Runtime became eligible")
+    assert (old.session_authority_snapshot(), old.write_fence.restore_generation,
+            old.write_fence.frozen, old.running) == old_state
+    assert manager.load_verified(saved.save_id, timeline_id=saved.timeline_id).world_checkpoint == before_save
+
+
+def test_cold_host_rejects_player_identity_before_admission(monkeypatch, host_session_entry):
+    from dataclasses import replace
+    from cognitive_world.runtime.context import _PlayerSessionAdmission
+    from cognitive_world.runtime.cold_restore import ColdRuntimePublisher
+    enter, package, manager, saved, old, _ = host_session_entry
+    verified = manager.load_verified(saved.save_id, timeline_id=saved.timeline_id)
+    old_state = (old.session_authority_snapshot(), old.write_fence.restore_generation,
+                 old.write_fence.frozen, old.running)
+    consumed, published = [], []
+    consume, activate = _PlayerSessionAdmission._consume, ColdRuntimePublisher.activate
+    def observe(admission, runtime):
+        consumed.append(runtime)
+        return consume(admission, runtime)
+    def publication(publisher, stage):
+        published.append(stage.runtime)
+        return activate(publisher, stage)
+    monkeypatch.setattr(_PlayerSessionAdmission, "_consume", observe)
+    monkeypatch.setattr(ColdRuntimePublisher, "activate", publication)
+    wrong = replace(package, player_character_key="not-in-the-signed-roster")
+    with pytest.raises(PermissionError, match="saved player identity"):
+        enter("cold", wrong)
+    assert consumed == [] and published == []
+    assert (old.session_authority_snapshot(), old.write_fence.restore_generation,
+            old.write_fence.frozen, old.running) == old_state
+    assert manager.load_verified(saved.save_id, timeline_id=saved.timeline_id).world_checkpoint == verified.world_checkpoint
