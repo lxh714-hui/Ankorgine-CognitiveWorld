@@ -140,7 +140,9 @@ def test_pre_commit_cleanup_failure_keeps_existing_failure_chain(publication, mo
     assert manager.list_saves() == ()
 
 
-def test_gateway_save_receives_combined_committed_failure_without_resubmission(publication, monkeypatch):
+def test_gateway_save_receives_combined_committed_failure_without_resubmission(
+    publication, monkeypatch, tmp_path,
+):
     manager, publish = publication
     original, cleanup = OSError("journal"), PermissionError("staging cleanup")
     journal = manager._append_journal
@@ -165,21 +167,22 @@ def test_gateway_save_receives_combined_committed_failure_without_resubmission(p
 
     monkeypatch.setattr(manager, "_append_journal", fail_journal)
     monkeypatch.setattr(manager, "_remove_tree", fail_cleanup)
-    gateway = object.__new__(DesktopProductGateway)
-    gateway._lock = RLock()
-    gateway._closed, gateway._removal, gateway._save = False, None, None
-    gateway._active = SimpleNamespace(package=SimpleNamespace(world_id="test-world"),
-        runtime=None, cognition=None, memory_store=None, agent_contexts=())
-    gateway._trust_supplier = lambda: manager.trust
-    gateway._save_manager = lambda *args: SimpleNamespace(create_manual_save=lambda **kwargs: publish())
-    gateway._executor = SimpleNamespace(submit=submit)
-    gateway.begin_save()
-    for _ in range(3):
-        status = gateway.save_status()
-        assert status.state == "saved" and status.error_code == "maintenance_pending"
-        assert status.save_id == manager.list_saves()[0].save_id
-    assert len(submissions) == 1 and len(manager.list_saves()) == 1
-    assert gateway._save.exception().__cause__.exceptions == (original, cleanup)
+    gateway = DesktopProductGateway(saves_root=tmp_path, trust_supplier=lambda: manager.trust)
+    try:
+        gateway._active = SimpleNamespace(package=SimpleNamespace(world_id="test-world"),
+            runtime=None, cognition=None, memory_store=None, agent_contexts=())
+        gateway._save_manager = lambda *args: SimpleNamespace(create_manual_save=lambda **kwargs: publish())
+        monkeypatch.setattr(gateway._executor, "submit", submit)
+        gateway.begin_save()
+        for _ in range(3):
+            status = gateway.save_status()
+            assert status.state == "saved" and status.error_code == "maintenance_pending"
+            assert status.save_id == manager.list_saves()[0].save_id
+        assert len(submissions) == 1 and len(manager.list_saves()) == 1
+        assert gateway._save.exception().__cause__.exceptions == (original, cleanup)
+    finally:
+        gateway._active = None  # The publication stub owns no live Session.
+        gateway.close()
 
 
 @pytest.mark.parametrize("committed", [False, True])

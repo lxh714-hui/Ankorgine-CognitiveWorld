@@ -361,6 +361,10 @@ def test_desktop_world_entry_and_async_fact_presentation(qtbot, tmp_path, world_
     initial = [item.text() for item in stage.findChildren(QLabel)
                if item.objectName() == "actionEffectEntry"]
     assert initial == []  # Startup evidence remains available to explicit observation.
+    session = gateway._active
+    context = session.runtime.context
+    history = context.event_history
+    start = len(history.get_events())
     stage.input_area.setPlainText("Please open the observed door.")
     stage.submit.click()
     qtbot.waitUntil(lambda: stage.submit.isEnabled(), timeout=5000)
@@ -369,14 +373,42 @@ def test_desktop_world_entry_and_async_fact_presentation(qtbot, tmp_path, world_
     entries = [item.text() for item in stage.findChildren(QLabel)
                if item.objectName() == "actionEffectEntry"]
     assert entries and all("instance:" not in item and "door_open" not in item for item in entries)
-    committed_events = len(gateway._active.runtime.context.event_history.get_events())
+    committed_events = len(history.get_events())
+    if world_id == "rain-harbor":
+        opening, closing = history.get_events()[start:]
+        player = context.player_session.controlled_agent_id
+        observer = session.player_service._reaction_target[2].agent_id
+        assert player != observer and opening.id != closing.id
+        assert all(e.has_trusted_source("resolution") and e.metadata["action_expectation_id"]
+                   for e in (opening, closing))
+        opened, closed = opening.changes[1], closing.changes[1]
+        assert opened["actor_id"] == player and opened["state"].is_open
+        assert closed["actor_id"] == observer and not closed["state"].is_open
+        assert closed["door_id"] == opened["door_id"] and closed["expected"] == opened["state"]
+        assert context.world_state.environment[closed["door_id"]] == closed["state"]
+        assert any(closing.id in m.source_event_ids
+                   for m in session.output.messages_for(context.player_session.player_id))
+        assert entries == ["眼前的门打开了。", "眼前的门关着。"]
     stage.input_area.setPlainText("Please open the observed door again.")
     stage.submit.click()
     qtbot.waitUntil(lambda: stage.submit.isEnabled(), timeout=5000)
-    assert stage.response.text() == "请求已结束；结果见历史。"
     feedback = [item.text() for item in stage.findChildren(QLabel)
                 if item.objectName() == "actionEffectEntry"]
-    assert "目标当前已经满足。" in feedback
+    if world_id == "rain-harbor":
+        reopened, = history.get_events()[committed_events:]
+        assert reopened.has_trusted_source("resolution") and reopened.metadata["action_expectation_id"]
+        effect = reopened.changes[1]
+        assert effect["actor_id"] == player and effect["door_id"] == closed["door_id"]
+        assert effect["expected"] == closed["state"] and effect["state"].is_open
+        assert len(session.player_service._requests) == 2
+        assert {record[1].id for record in session.player_service._requests.values()} == {
+            opening.id, reopened.id,
+        }
+        assert stage.response.text() == "行动已完成。"
+        assert feedback == entries + ["眼前的门打开了。"]
+    else:
+        assert stage.response.text() == "请求已结束；结果见历史。"
+        assert "目标当前已经满足。" in feedback
     assert len(gateway._active.runtime.context.event_history.get_events()) == committed_events + 1
     doors = [state for state in gateway._active.runtime.context.world_state.environment.values()
              if isinstance(state, DoorState)]

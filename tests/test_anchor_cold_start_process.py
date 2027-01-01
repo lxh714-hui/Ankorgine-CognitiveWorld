@@ -66,8 +66,29 @@ elif mode == "resume":
         handle = session.player_tasks.submit_input(request)
         result = session.player_tasks.completion(handle).result(timeout=5)
         assert result.outcome_status == "resolved"
-        after = [event.id for event in session.runtime.context.event_history.get_events()]
-        assert len(after) == len(before) + 1
+        context = session.runtime.context
+        events = context.event_history.get_events()
+        after = [event.id for event in events]
+        assert after[:len(before)] == before
+        if world_id == "rain-harbor":
+            opening, closing = events[len(before):]
+            observer = session.player_service._reaction_target[2].agent_id
+            assert observer != binding.controlled_agent_id
+            assert session.player_service._requests[request.request_id][1].id == opening.id
+            assert opening.id != closing.id
+            assert all(e.has_trusted_source("resolution") and e.metadata["action_expectation_id"]
+                       for e in (opening, closing))
+            opened, closed = opening.changes[1], closing.changes[1]
+            assert opened["actor_id"] == binding.controlled_agent_id
+            assert closed["actor_id"] == observer
+            assert opened["door_id"] == closed["door_id"]
+            assert opened["state"].is_open and opened["state"] == closed["expected"]
+            assert not closed["state"].is_open and closed["key_id"] is None
+            assert context.world_state.environment[closed["door_id"]] == closed["state"]
+            assert any(closing.id in m.source_event_ids
+                       for m in session.output.messages_for(binding.player_id))
+        else:
+            assert len(after) == len(before) + 1
         continued = manager.create_manual_save(runtime=session.runtime,
             cognition=session.cognition, memory_store=session.memory_store,
             agent_contexts=session.agent_contexts)
